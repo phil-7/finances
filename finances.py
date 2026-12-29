@@ -17,7 +17,14 @@ Saving
   * "Save As..." writes a new CSV (handy for monthly snapshots); "Open..." loads
     another one.
 
-All amounts are treated as MONTHLY figures.
+Budget amounts are monthly figures. Annual salaries are budgeted as two
+biweekly paychecks per month (annual salary / 13); the two extra checks are
+intentionally excluded from the monthly budget.
+
+The summary estimates 2026 federal, Social Security, Medicare, Ohio, and
+Centerville city taxes. Roth TSP percentages can use pay after federal and FICA
+withholding, before Ohio and Centerville taxes.
+It is a budgeting estimate, not a tax-return calculation.
 """
 
 import copy
@@ -29,13 +36,13 @@ import tkinter as tk
 from tkinter import ttk, messagebox, filedialog
 
 from matplotlib.figure import Figure
-from matplotlib.ticker import MaxNLocator
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 
 FOLDER = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_FILENAME = "finance_data.csv"
 
-CSV_FIELDS = ["section", "name", "type", "mode", "value", "basis", "date", "id"]
+LEGACY_CSV_FIELDS = ["section", "name", "type", "mode", "value", "basis", "date", "id"]
+CSV_FIELDS = LEGACY_CSV_FIELDS + ["frequency", "period", "kind"]
 SECTION_KEYS = ("incomes", "bills", "savings", "average_bills")
 CSV_SECTION_TO_KEY = {
     "income": "incomes", "bill": "bills", "savings": "savings", "average_bill": "average_bills",
@@ -43,6 +50,75 @@ CSV_SECTION_TO_KEY = {
 TAX_TYPES = ["pre-tax", "post-tax"]
 MODE_FIXED = "Fixed amount"
 MODE_PERCENT = "Percentage of income"
+
+INCOME_MONTHLY = "monthly"
+INCOME_SALARY = "salary"
+INCOME_FREQUENCIES = {
+    "Monthly amount": INCOME_MONTHLY,
+    "Annual salary (26 paychecks)": INCOME_SALARY,
+}
+INCOME_FREQUENCY_LABELS = {value: key for key, value in INCOME_FREQUENCIES.items()}
+PERIOD_MONTHLY = "monthly"
+PERIOD_PAYCHECK = "per_paycheck"
+PERIODS = {
+    "Monthly": PERIOD_MONTHLY,
+    "Per paycheck": PERIOD_PAYCHECK,
+}
+PERIOD_LABELS = {value: key for key, value in PERIODS.items()}
+MAX_AVERAGE_MONTHS = 12
+BILL = "bill"
+DEDUCTION = "deduction"
+ENTRY_KINDS = {
+    "Monthly bill": BILL,
+    "Paycheck deduction": DEDUCTION,
+}
+ENTRY_KIND_LABELS = {value: key for key, value in ENTRY_KINDS.items()}
+
+# Tax year 2026 federal ordinary income rates and standard deductions.
+FILING_STATUSES = (
+    "Single", "Married filing jointly", "Married filing separately", "Head of household",
+)
+FEDERAL_BRACKETS = {
+    "Single": (
+        (12400, 0.10), (50400, 0.12), (105700, 0.22), (201775, 0.24),
+        (256225, 0.32), (640600, 0.35), (None, 0.37),
+    ),
+    "Married filing jointly": (
+        (24800, 0.10), (100800, 0.12), (211400, 0.22), (403550, 0.24),
+        (512450, 0.32), (768700, 0.35), (None, 0.37),
+    ),
+    "Married filing separately": (
+        (12400, 0.10), (50400, 0.12), (105700, 0.22), (201775, 0.24),
+        (256225, 0.32), (384350, 0.35), (None, 0.37),
+    ),
+    "Head of household": (
+        (17700, 0.10), (67450, 0.12), (105700, 0.22), (201750, 0.24),
+        (256200, 0.32), (640600, 0.35), (None, 0.37),
+    ),
+}
+STANDARD_DEDUCTIONS = {
+    "Single": 16100,
+    "Married filing jointly": 32200,
+    "Married filing separately": 16100,
+    "Head of household": 24150,
+}
+
+# 2026 Ohio individual income tax (Ohio Revised Code 5747.02 and 5747.025).
+OHIO_TAXABLE_THRESHOLD = 26050
+OHIO_TAX_AT_THRESHOLD = 332.00
+OHIO_MARGINAL_RATE = 0.0275
+OHIO_EXEMPTION_AMOUNTS = ((40000, 2350), (80000, 2100), (None, 1850))
+
+# Centerville's published municipal income tax rate. The estimate does not
+# account for a credit for income tax paid to another city.
+CENTERVILLE_TAX_RATE = 0.0225
+
+# 2026 employee FICA estimates. Additional Medicare withholding starts at $200,000.
+SOCIAL_SECURITY_RATE = 0.062
+SOCIAL_SECURITY_WAGE_BASE = 184500
+MEDICARE_RATE = 0.0145
+ADDITIONAL_MEDICARE_RATE = 0.009
+ADDITIONAL_MEDICARE_WITHHOLDING_THRESHOLD = 200000
 
 # Tax treatment of a bill / deduction / saving. Stored in the CSV as "pre-tax" / "post-tax".
 #   pre-tax  = NON-TAXABLE: comes out of gross pay BEFORE tax, so it lowers taxable wages
@@ -55,6 +131,8 @@ TYPE_SHORT = {"pre-tax": "Non-taxable", "post-tax": "Post-tax"}
 BASIS_GROSS = "All pre-tax income (gross pay)"
 BASIS_POST = "All post-tax income"
 BASIS_TAXABLE = "Taxable wages (after deductions)"
+BASIS_AFTER_FEDERAL_FICA = "after_federal_fica"
+BASIS_AFTER_FEDERAL_FICA_LABEL = "After federal + FICA (before state/local)"
 
 
 def money(x):
@@ -65,9 +143,31 @@ def new_id():
     return uuid.uuid4().hex[:8]
 
 
+def progressive_federal_tax(taxable_income, filing_status):
+    """Estimate 2026 federal income tax before credits and other adjustments."""
+    tax = 0.0
+    lower = 0.0
+    for upper, rate in FEDERAL_BRACKETS[filing_status]:
+        amount = taxable_income - lower if upper is None else min(taxable_income, upper) - lower
+        if amount > 0:
+            tax += amount * rate
+        if upper is None or taxable_income <= upper:
+            break
+        lower = upper
+    return tax
+
+
+def ohio_income_tax(taxable_income):
+    """Estimate 2026 Ohio tax on non-business income before state tax credits."""
+    if taxable_income <= OHIO_TAXABLE_THRESHOLD:
+        return 0.0
+    return OHIO_TAX_AT_THRESHOLD + (
+        taxable_income - OHIO_TAXABLE_THRESHOLD) * OHIO_MARGINAL_RATE
+
+
 def blank_data():
     return {
-        "settings": {"tax_rate": 20.0, "avg_window": 6},
+        "settings": {"filing_status": "Single", "ohio_exemptions": 1, "avg_window": 6},
         "incomes": [], "bills": [], "savings": [], "average_bills": [],
     }
 
@@ -85,13 +185,20 @@ def _parse_row(data, row):
     section = g("section").lower()
     if section == "setting":
         key = g("name")
-        if key == "tax_rate":
-            rate = float(g("value"))
-            if not 0 <= rate <= 100:
-                raise ValueError("bad tax rate")
-            data["settings"]["tax_rate"] = rate
+        if key == "filing_status":
+            status = g("value")
+            if status not in FILING_STATUSES:
+                raise ValueError("bad filing status")
+            data["settings"]["filing_status"] = status
+        elif key == "ohio_exemptions":
+            exemptions = int(float(g("value")))
+            if not 1 <= exemptions <= 10:
+                raise ValueError("bad Ohio exemption count")
+            data["settings"]["ohio_exemptions"] = exemptions
         elif key == "avg_window":
-            data["settings"]["avg_window"] = max(1, int(float(g("value"))))
+            window = int(float(g("value")))
+            data["settings"]["avg_window"] = min(
+                MAX_AVERAGE_MONTHS, max(1, window))
         return
 
     if section not in CSV_SECTION_TO_KEY:
@@ -117,10 +224,45 @@ def _parse_row(data, row):
         if kind not in TAX_TYPES:
             raise ValueError("type must be pre-tax or post-tax")
         if section == "income":
-            rec = {"id": rid, "source": name, "type": kind, "amount": value, "date": when}
+            frequency = g("frequency") or INCOME_MONTHLY
+            if frequency not in (INCOME_MONTHLY, INCOME_SALARY):
+                raise ValueError("unknown income frequency")
+            if frequency == INCOME_SALARY:
+                value /= 13.0
+            rec = {"id": rid, "source": name, "type": kind, "amount": value,
+                   "frequency": frequency, "date": when}
         else:
             mode = g("mode").lower() or "fixed"
             rec = {"id": rid, "description": name, "type": kind, "mode": mode, "date": when}
+            period = g("period").lower() or PERIOD_MONTHLY
+            if period not in (PERIOD_MONTHLY, PERIOD_PAYCHECK):
+                raise ValueError("unknown payment period")
+            if section == "bill":
+                entry_kind = g("kind").lower()
+                tax_name = name.casefold()
+                automatic_tax = tax_name in {
+                    "federal tax", "federal income tax", "state tax", "ohio tax",
+                    "ohio state tax", "local tax", "city tax", "centerville tax",
+                    "centerville city tax", "centerville income tax",
+                    "social security", "social security tax", "oasdi",
+                    "medicare", "medicare tax",
+                } and kind == "post-tax" and mode == "fixed"
+                if not entry_kind:
+                    entry_kind = (
+                        DEDUCTION if period == PERIOD_PAYCHECK or kind == "pre-tax"
+                        or automatic_tax else BILL
+                    )
+                if entry_kind not in (BILL, DEDUCTION):
+                    raise ValueError("unknown bill or deduction type")
+                if (entry_kind == DEDUCTION and period == PERIOD_MONTHLY
+                        and mode == "fixed" and not automatic_tax):
+                    value /= 2
+                if entry_kind == BILL and period == PERIOD_PAYCHECK and mode == "fixed":
+                    value *= 2
+                rec["kind"] = entry_kind
+                rec["period"] = PERIOD_PAYCHECK if entry_kind == DEDUCTION else PERIOD_MONTHLY
+            else:
+                rec["period"] = period
             if mode == "percent":
                 if value > 100:
                     raise ValueError("percent over 100")
@@ -128,6 +270,8 @@ def _parse_row(data, row):
                 rec["basis"] = g("basis") or "pre-tax"
                 if rec["basis"] == "taxable" and kind == "pre-tax":
                     raise ValueError("non-taxable item can't be based on taxable wages")
+                if rec["basis"] == BASIS_AFTER_FEDERAL_FICA and kind == "pre-tax":
+                    raise ValueError("non-taxable item can't be based on after-tax wages")
             elif mode == "fixed":
                 rec["amount"] = value
             else:
@@ -142,7 +286,7 @@ def parse_csv(path):
     skipped = 0
     with open(path, newline="", encoding="utf-8-sig") as f:
         reader = csv.DictReader(f)
-        if not reader.fieldnames or not set(CSV_FIELDS) <= set(reader.fieldnames):
+        if not reader.fieldnames or not set(LEGACY_CSV_FIELDS) <= set(reader.fieldnames):
             raise ValueError("Not a Finance Tracker file")
         for row in reader:
             try:
@@ -205,20 +349,26 @@ class Store:
 
     def _rows(self):
         d, s = self.data, self.data["settings"]
-        yield ["setting", "tax_rate", "", "", s["tax_rate"], "", "", ""]
-        yield ["setting", "avg_window", "", "", s["avg_window"], "", "", ""]
+        yield ["setting", "filing_status", "", "", s["filing_status"], "", "", "", "", "", ""]
+        yield ["setting", "ohio_exemptions", "", "", s["ohio_exemptions"], "", "", "", "", "", ""]
+        yield ["setting", "avg_window", "", "", s["avg_window"], "", "", "", "", "", ""]
         for r in d["incomes"]:
-            yield ["income", r["source"], r["type"], "fixed", r["amount"], "", r["date"], r["id"]]
+            amount = r["amount"] * 13 if r.get("frequency") == INCOME_SALARY else r["amount"]
+            yield ["income", r["source"], r["type"], "fixed", amount, "", r["date"], r["id"],
+                   r.get("frequency", INCOME_MONTHLY), "", ""]
         for section, label in (("bills", "bill"), ("savings", "savings")):
             for r in d[section]:
                 if r.get("mode", "fixed") == "percent":
                     yield [label, r["description"], r["type"], "percent", r["percent"],
-                           r["basis"], r["date"], r["id"]]
+                           r["basis"], r["date"], r["id"], "", r.get("period", PERIOD_MONTHLY),
+                           r.get("kind", "")]
                 else:
                     yield [label, r["description"], r["type"], "fixed", r["amount"],
-                           "", r["date"], r["id"]]
+                           "", r["date"], r["id"], "", r.get("period", PERIOD_MONTHLY),
+                           r.get("kind", "")]
         for r in d["average_bills"]:
-            yield ["average_bill", r["category"], "", "fixed", r["amount"], "", r["date"], r["id"]]
+            yield ["average_bill", r["category"], "", "fixed", r["amount"], "", r["date"],
+                   r["id"], "", PERIOD_MONTHLY, ""]
 
     def save(self):
         if self.path is None:
@@ -267,9 +417,11 @@ class Store:
             r for r in self.data["average_bills"] if r["category"] != category]
         self.save()
 
-    def set_settings(self, tax_rate=None, avg_window=None):
-        if tax_rate is not None:
-            self.data["settings"]["tax_rate"] = tax_rate
+    def set_settings(self, filing_status=None, ohio_exemptions=None, avg_window=None):
+        if filing_status is not None:
+            self.data["settings"]["filing_status"] = filing_status
+        if ohio_exemptions is not None:
+            self.data["settings"]["ohio_exemptions"] = ohio_exemptions
         if avg_window is not None:
             self.data["settings"]["avg_window"] = avg_window
         self.save()
@@ -280,6 +432,8 @@ class Store:
         incomes = self.data["incomes"]
         if basis == "taxable":
             return self.taxable_wages()
+        if basis == BASIS_AFTER_FEDERAL_FICA:
+            return self.monthly_tax_amount(self.annual_income_base(basis))
         if basis in TAX_TYPES:
             return sum(i["amount"] for i in incomes if i["type"] == basis)
         if basis.startswith("income:"):
@@ -296,6 +450,8 @@ class Store:
             return "all post-tax income"
         if basis == "taxable":
             return "taxable wages"
+        if basis == BASIS_AFTER_FEDERAL_FICA:
+            return BASIS_AFTER_FEDERAL_FICA_LABEL
         if basis.startswith("income:"):
             rid = basis.split(":", 1)[1]
             for i in self.data["incomes"]:
@@ -307,21 +463,191 @@ class Store:
     def amount_of(self, rec):
         """Dollar amount of a record. Percentage items are recalculated from the
         CURRENT income every time, so they follow raises/changes automatically."""
+        tax_kind = self.automatic_tax_kind(rec)
+        if tax_kind == "federal":
+            return self.monthly_federal_tax()
+        if tax_kind == "social_security":
+            return self.monthly_social_security_tax()
+        if tax_kind == "medicare":
+            return self.monthly_medicare_tax()
+        if tax_kind == "ohio":
+            return self.monthly_ohio_tax()
+        if tax_kind == "centerville":
+            return self.monthly_centerville_tax()
         if rec.get("mode", "fixed") == "percent":
             basis = rec.get("basis", "pre-tax")
-            if basis == "taxable" and rec.get("type") == "pre-tax":
+            if (basis in ("taxable", BASIS_AFTER_FEDERAL_FICA)
+                    and rec.get("type") == "pre-tax"):
                 return 0.0  # would be circular (taxable wages depend on this item)
-            return self.income_base(basis) * rec.get("percent", 0) / 100.0
-        return rec.get("amount", 0.0)
+            monthly_basis = self.income_base(basis)
+            return monthly_basis * rec.get("percent", 0) / 100.0
+        amount = rec.get("amount", 0.0)
+        if rec.get("period", PERIOD_MONTHLY) == PERIOD_PAYCHECK:
+            amount *= 2
+        return amount
+
+    def annual_income_base(self, basis):
+        if basis == "taxable":
+            return self.annual_taxable_wages()
+        if basis == BASIS_AFTER_FEDERAL_FICA:
+            return max(
+                self.annual_taxable_wages()
+                - self.annual_federal_tax()
+                - self.annual_social_security_tax()
+                - self.annual_medicare_tax(),
+                0.0,
+            )
+        if basis in TAX_TYPES:
+            return sum(
+                income["amount"] * (13 if income.get("frequency") == INCOME_SALARY else 12)
+                for income in self.data["incomes"] if income["type"] == basis
+            )
+        if basis.startswith("income:"):
+            rid = basis.split(":", 1)[1]
+            for income in self.data["incomes"]:
+                if income["id"] == rid:
+                    return income["amount"] * (
+                        13 if income.get("frequency") == INCOME_SALARY else 12)
+        return 0.0
+
+    def biweekly_income_base(self, basis):
+        return self.annual_income_base(basis) / 26.0
+
+    @staticmethod
+    def is_paycheck_savings(rec):
+        return (
+            rec.get("type") == "pre-tax"
+            or rec.get("description", "").strip().casefold() == "roth tsp"
+        )
+
+    def biweekly_amount_of(self, rec, section):
+        tax_kind = self.automatic_tax_kind(rec) if section == "bills" else None
+        if tax_kind == "federal":
+            return self.annual_federal_tax() / 26.0
+        if tax_kind == "social_security":
+            return self.annual_social_security_tax() / 26.0
+        if tax_kind == "medicare":
+            return self.annual_medicare_tax() / 26.0
+        if tax_kind == "ohio":
+            return self.annual_ohio_tax() / 26.0
+        if tax_kind == "centerville":
+            return self.annual_centerville_tax() / 26.0
+        if rec.get("mode", "fixed") == "percent":
+            return self.biweekly_income_base(rec.get("basis", "pre-tax")) * (
+                rec.get("percent", 0) / 100.0)
+        if section == "bills":
+            return self.amount_of(rec) / 2.0
+        if rec.get("period", PERIOD_MONTHLY) == PERIOD_PAYCHECK:
+            return rec.get("amount", 0.0)
+        return self.amount_of(rec) * 12.0 / 26.0
 
     def taxable_wages(self):
         """Gross pay minus everything non-taxable (pre-tax bills, deductions and savings).
-        This is the amount the estimated tax rate is applied to."""
+        This monthly budget figure is not the annual tax calculation base."""
         d = self.data
         gross = sum(i["amount"] for i in d["incomes"] if i["type"] == "pre-tax")
         non_taxable = sum(self.amount_of(r) for sec in ("bills", "savings")
                           for r in d[sec] if r.get("type") == "pre-tax")
         return max(gross - non_taxable, 0.0)
+
+    @staticmethod
+    def automatic_tax_kind(rec):
+        if rec.get("type") != "post-tax" or rec.get("mode", "fixed") != "fixed":
+            return None
+        name = rec.get("description", "").strip().casefold()
+        tax_names = {
+            "federal": ("federal tax", "federal income tax"),
+            "social_security": ("social security", "social security tax", "oasdi"),
+            "medicare": ("medicare", "medicare tax"),
+            "ohio": ("state tax", "ohio tax", "ohio state tax"),
+            "centerville": (
+                "local tax", "city tax", "centerville tax",
+                "centerville city tax", "centerville income tax",
+            ),
+        }
+        return next((kind for kind, names in tax_names.items() if name in names), None)
+
+    def annual_gross_wages(self):
+        return sum(
+            income["amount"] * (13 if income.get("frequency") == INCOME_SALARY else 12)
+            for income in self.data["incomes"] if income["type"] == "pre-tax"
+        )
+
+    def annual_taxable_wages(self):
+        """Annualize recorded income and pre-tax deductions for tax estimation."""
+        annual_deductions = 0.0
+        for section in ("bills", "savings"):
+            for rec in self.data[section]:
+                if rec.get("type") != "pre-tax":
+                    continue
+                months = 13 if rec.get("period", PERIOD_MONTHLY) == PERIOD_PAYCHECK else 12
+                annual_deductions += self.amount_of(rec) * months
+        return max(self.annual_gross_wages() - annual_deductions, 0.0)
+
+    def annual_fica_wages(self):
+        """Estimate FICA wages, excluding pre-tax payroll benefits but not retirement savings."""
+        annual_benefits = 0.0
+        for rec in self.data["bills"]:
+            if rec.get("type") != "pre-tax":
+                continue
+            periods = 13 if rec.get("period", PERIOD_MONTHLY) == PERIOD_PAYCHECK else 12
+            annual_benefits += self.amount_of(rec) * periods
+        return max(self.annual_gross_wages() - annual_benefits, 0.0)
+
+    def annual_social_security_tax(self):
+        taxable_wages = min(self.annual_fica_wages(), SOCIAL_SECURITY_WAGE_BASE)
+        return taxable_wages * SOCIAL_SECURITY_RATE
+
+    def annual_medicare_tax(self):
+        wages = self.annual_fica_wages()
+        regular_tax = wages * MEDICARE_RATE
+        additional_tax = max(
+            wages - ADDITIONAL_MEDICARE_WITHHOLDING_THRESHOLD, 0.0
+        ) * ADDITIONAL_MEDICARE_RATE
+        return regular_tax + additional_tax
+
+    def annual_federal_tax(self):
+        status = self.data["settings"]["filing_status"]
+        taxable_income = max(
+            self.annual_taxable_wages() - STANDARD_DEDUCTIONS[status], 0.0)
+        return progressive_federal_tax(taxable_income, status)
+
+    def annual_ohio_taxable_wages(self):
+            ohio_agi_estimate = self.annual_taxable_wages()
+            exemption_amount = OHIO_EXEMPTION_AMOUNTS[-1][1]
+            for threshold, amount in OHIO_EXEMPTION_AMOUNTS:
+                if threshold is None or ohio_agi_estimate <= threshold:
+                    exemption_amount = amount
+                    break
+            exemptions = self.data["settings"]["ohio_exemptions"]
+            return max(ohio_agi_estimate - exemptions * exemption_amount, 0.0)
+
+    def annual_ohio_tax(self):
+            return ohio_income_tax(self.annual_ohio_taxable_wages())
+
+    def annual_centerville_tax(self):
+            return self.annual_gross_wages() * CENTERVILLE_TAX_RATE
+
+    def monthly_tax_amount(self, annual_amount):
+            # A salary budget represents 24 of 26 checks; monthly-only income uses 12 months.
+            has_biweekly_salary = any(
+                income.get("frequency") == INCOME_SALARY for income in self.data["incomes"])
+            return annual_amount / (13 if has_biweekly_salary else 12)
+
+    def monthly_federal_tax(self):
+            return self.monthly_tax_amount(self.annual_federal_tax())
+
+    def monthly_ohio_tax(self):
+            return self.monthly_tax_amount(self.annual_ohio_tax())
+
+    def monthly_centerville_tax(self):
+            return self.monthly_tax_amount(self.annual_centerville_tax())
+
+    def monthly_social_security_tax(self):
+            return self.monthly_tax_amount(self.annual_social_security_tax())
+
+    def monthly_medicare_tax(self):
+            return self.monthly_tax_amount(self.annual_medicare_tax())
 
     def dependents_of_income(self, income_ids):
         wanted = {f"income:{i}" for i in income_ids}
@@ -330,17 +656,22 @@ class Store:
 
     # ---- moving / average bills -------------------------------------------
     def category_stats(self):
-        """For each average-bill category, average the most recent N readings."""
+        """Average each category's totals for its most recent N recorded months."""
         n = max(1, int(self.data["settings"]["avg_window"]))
         groups = {}
-        for e in self.data["average_bills"]:
-            groups.setdefault(e["category"], []).append(e)
+        for reading in self.data["average_bills"]:
+            month = reading["date"][:7]
+            monthly = groups.setdefault(reading["category"], {})
+            monthly[month] = monthly.get(month, 0.0) + reading["amount"]
         stats = {}
-        for cat, entries in groups.items():
-            entries = sorted(entries, key=lambda e: e["date"])  # stable sort
+        for category, monthly_totals in groups.items():
+            entries = [
+                {"month": month, "amount": amount}
+                for month, amount in sorted(monthly_totals.items())
+            ]
             recent = entries[-n:]
-            stats[cat] = {
-                "avg": sum(e["amount"] for e in recent) / len(recent),
+            stats[category] = {
+                "avg": sum(month["amount"] for month in recent) / len(recent),
                 "used": len(recent),
                 "total": len(entries),
                 "last": entries[-1]["amount"],
@@ -351,27 +682,111 @@ class Store:
     # ---- the big calculation ----------------------------------------------
     def summary(self):
         d = self.data
-        rate = d["settings"]["tax_rate"] / 100.0
 
-        def total(section, kind):
-            return sum(self.amount_of(r) for r in d[section] if r.get("type") == kind)
+        def total(section, tax_kind, entry_kind=None):
+            return sum(
+                self.amount_of(r) for r in d[section]
+                if r.get("type") == tax_kind
+                and (entry_kind is None or r.get("kind", BILL) == entry_kind)
+                and not (section == "bills" and self.automatic_tax_kind(r))
+            )
 
         pre_inc, post_inc = total("incomes", "pre-tax"), total("incomes", "post-tax")
         pre_sav, post_sav = total("savings", "pre-tax"), total("savings", "post-tax")
-        pre_bills, post_bills = total("bills", "pre-tax"), total("bills", "post-tax")
+        pre_bills, post_bills = total("bills", "pre-tax", BILL), total("bills", "post-tax", BILL)
+        pre_deductions = total("bills", "pre-tax", DEDUCTION)
+        post_deductions = total("bills", "post-tax", DEDUCTION)
         avg_bills = sum(s["avg"] for s in self.category_stats().values())
 
         taxable = self.taxable_wages()
-        tax = taxable * rate
-        net_pay = taxable - tax + post_inc
-        left_over = net_pay - post_bills - avg_bills - post_sav
+        tax = self.monthly_federal_tax()
+        social_security_tax = self.monthly_social_security_tax()
+        medicare_tax = self.monthly_medicare_tax()
+        ohio_tax = self.monthly_ohio_tax()
+        centerville_tax = self.monthly_centerville_tax()
+        total_tax = tax + social_security_tax + medicare_tax + ohio_tax + centerville_tax
+        net_pay = taxable - total_tax + post_inc
+        left_over = net_pay - post_deductions - post_bills - avg_bills - post_sav
+
+        biweekly_pre_inc = sum(
+            income["amount"] * (13 if income.get("frequency") == INCOME_SALARY else 12) / 26.0
+            for income in d["incomes"] if income["type"] == "pre-tax"
+        )
+        biweekly_post_inc = sum(
+            income["amount"] * (13 if income.get("frequency") == INCOME_SALARY else 12) / 26.0
+            for income in d["incomes"] if income["type"] == "post-tax"
+        )
+        biweekly_pre_deductions = sum(
+            self.biweekly_amount_of(r, "bills") for r in d["bills"]
+            if r.get("kind", BILL) == DEDUCTION and r.get("type") == "pre-tax"
+            and not self.automatic_tax_kind(r)
+        )
+        biweekly_post_deductions = sum(
+            self.biweekly_amount_of(r, "bills") for r in d["bills"]
+            if r.get("kind", BILL) == DEDUCTION and r.get("type") == "post-tax"
+            and not self.automatic_tax_kind(r)
+        )
+        biweekly_pre_savings = sum(
+            self.biweekly_amount_of(r, "savings") for r in d["savings"]
+            if r.get("type") == "pre-tax" and self.is_paycheck_savings(r)
+        )
+        biweekly_post_savings = sum(
+            self.biweekly_amount_of(r, "savings") for r in d["savings"]
+            if r.get("type") == "post-tax" and self.is_paycheck_savings(r)
+        )
+        biweekly_taxable = max(
+            biweekly_pre_inc - biweekly_pre_deductions - biweekly_pre_savings, 0.0)
+        biweekly_tax = self.annual_federal_tax() / 26.0
+        biweekly_social_security_tax = self.annual_social_security_tax() / 26.0
+        biweekly_medicare_tax = self.annual_medicare_tax() / 26.0
+        biweekly_ohio_tax = self.annual_ohio_tax() / 26.0
+        biweekly_centerville_tax = self.annual_centerville_tax() / 26.0
+        biweekly_total_tax = (
+            biweekly_tax + biweekly_social_security_tax + biweekly_medicare_tax
+            + biweekly_ohio_tax + biweekly_centerville_tax
+        )
+        biweekly_net_pay = (
+            biweekly_taxable - biweekly_total_tax + biweekly_post_inc)
+        biweekly_left_over = (
+            biweekly_net_pay - biweekly_post_deductions - biweekly_post_savings)
 
         return {
             "pre_inc": pre_inc, "post_inc": post_inc, "gross": pre_inc + post_inc,
             "pre_sav": pre_sav, "post_sav": post_sav,
             "pre_bills": pre_bills, "post_bills": post_bills, "avg_bills": avg_bills,
-            "taxable": taxable, "tax": tax, "rate": rate * 100,
+            "pre_deductions": pre_deductions, "post_deductions": post_deductions,
+            "taxable": taxable, "tax": tax, "annual_tax": self.annual_federal_tax(),
+            "social_security_tax": social_security_tax,
+            "annual_social_security_tax": self.annual_social_security_tax(),
+            "medicare_tax": medicare_tax,
+            "annual_medicare_tax": self.annual_medicare_tax(),
+            "fica_wages": self.annual_fica_wages(),
+            "ohio_tax": ohio_tax, "annual_ohio_tax": self.annual_ohio_tax(),
+            "ohio_taxable": self.annual_ohio_taxable_wages(),
+            "centerville_tax": centerville_tax,
+            "annual_centerville_tax": self.annual_centerville_tax(),
+            "total_tax": total_tax,
+            "annual_taxable": max(
+                self.annual_taxable_wages()
+                - STANDARD_DEDUCTIONS[d["settings"]["filing_status"]], 0.0),
+            "filing_status": d["settings"]["filing_status"],
+            "ohio_exemptions": d["settings"]["ohio_exemptions"],
             "net_pay": net_pay, "left_over": left_over,
+            "biweekly_pre_inc": biweekly_pre_inc, "biweekly_post_inc": biweekly_post_inc,
+            "biweekly_gross": biweekly_pre_inc + biweekly_post_inc,
+            "biweekly_pre_deductions": biweekly_pre_deductions,
+            "biweekly_post_deductions": biweekly_post_deductions,
+            "biweekly_pre_sav": biweekly_pre_savings,
+            "biweekly_post_sav": biweekly_post_savings,
+            "biweekly_taxable": biweekly_taxable,
+            "biweekly_tax": biweekly_tax,
+            "biweekly_social_security_tax": biweekly_social_security_tax,
+            "biweekly_medicare_tax": biweekly_medicare_tax,
+            "biweekly_ohio_tax": biweekly_ohio_tax,
+            "biweekly_centerville_tax": biweekly_centerville_tax,
+            "biweekly_total_tax": biweekly_total_tax,
+            "biweekly_net_pay": biweekly_net_pay,
+            "biweekly_left_over": biweekly_left_over,
         }
 
 
@@ -388,7 +803,14 @@ class RecordTab(ttk.Frame):
         self.widgets, self.label_widgets = {}, {}
         self.editing_id = None
 
-        self.form = ttk.LabelFrame(self, text="Add new", padding=8)
+        section_labels = {
+            "incomes": ("Add income", "Income records"),
+            "bills": ("Add bill or deduction", "Bills and deductions"),
+            "savings": ("Add savings item", "Savings plan"),
+            "average_bills": ("Add bill reading", "Bill readings"),
+        }
+        self.form_title, list_title = section_labels.get(section, ("Add new", "Saved entries"))
+        self.form = ttk.LabelFrame(self, text=self.form_title, padding=8)
         self.form.pack(fill="x")
         row = 0
         if hint:
@@ -412,7 +834,7 @@ class RecordTab(ttk.Frame):
         self.cancel_btn = ttk.Button(btns, text="Cancel edit", command=self.end_edit)
 
         # Table of saved records
-        self.list_frame = ttk.Frame(self)
+        self.list_frame = ttk.LabelFrame(self, text=list_title, padding=4)
         self.list_frame.pack(fill="both", expand=True, pady=(10, 0))
         names = [c[0] for c in columns]
         self.tree = ttk.Treeview(self.list_frame, columns=names, show="headings",
@@ -544,7 +966,7 @@ class RecordTab(ttk.Frame):
     def end_edit(self):
         was_editing = self.editing_id is not None
         self.editing_id = None
-        self.form.config(text="Add new")
+        self.form.config(text=self.form_title)
         self.add_btn.config(text="Add")
         self.cancel_btn.pack_forget()
         self.reset_form(full=was_editing)
@@ -577,6 +999,39 @@ class RecordTab(ttk.Frame):
         self.total_label.config(text=self.total_fn(store))
 
 
+class IncomeTab(RecordTab):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.widgets["frequency"].bind(
+            "<<ComboboxSelected>>", lambda _e: self.on_frequency_change())
+        self.on_frequency_change()
+
+    def on_frequency_change(self):
+        salary = INCOME_FREQUENCIES[self.widgets["frequency"].get()] == INCOME_SALARY
+        self.label_widgets["amount"].config(text="Annual salary ($):" if salary else "Monthly amount ($):")
+
+    def collect(self):
+        rec = super().collect()
+        if rec is None:
+            return None
+        frequency = INCOME_FREQUENCIES.get(rec["frequency"])
+        if frequency is None:
+            return self._error("frequency", "Choose a pay type.")
+        if frequency == INCOME_SALARY:
+            rec["amount"] /= 13.0
+        rec["frequency"] = frequency
+        return rec
+
+    def fill_form(self, rec):
+        record = dict(rec)
+        frequency = record.get("frequency", INCOME_MONTHLY)
+        record["frequency"] = INCOME_FREQUENCY_LABELS[frequency]
+        if frequency == INCOME_SALARY:
+            record["amount"] *= 13
+        super().fill_form(record)
+        self.on_frequency_change()
+
+
 class AmountModeTab(RecordTab):
     """Bills/deductions and savings. Each entry has:
       * a tax treatment - non-taxable (comes out of gross pay, lowers taxable wages) or post-tax
@@ -589,23 +1044,68 @@ class AmountModeTab(RecordTab):
             {"key": "type", "label": "Tax treatment:", "kind": "choice",
              "values": [TYPE_LABELS[t] for t in type_order]},
             {"key": "mode", "label": "Amount is:", "kind": "choice", "values": [MODE_FIXED, MODE_PERCENT]},
+        ]
+        if section == "bills":
+            fields.append({
+                "key": "kind", "label": "Entry type:", "kind": "choice",
+                "values": list(ENTRY_KINDS),
+            })
+        else:
+            fields.append({
+                "key": "period", "label": "Entered amount is:", "kind": "choice",
+                "values": list(PERIODS),
+            })
+        fields.extend([
             {"key": "value", "label": "Amount ($):", "kind": "text"},
             {"key": "basis", "label": "Percent of:", "kind": "choice", "width": 32,
              "values": [BASIS_GROSS, BASIS_POST]},
-        ]
+        ])
         self.basis_map = {BASIS_GROSS: "pre-tax", BASIS_POST: "post-tax"}
         super().__init__(parent, app, section, fields, columns, row_fn, total_fn, hint=hint)
         self.widgets["mode"].bind("<<ComboboxSelected>>", lambda _e: self.on_mode_change())
         self.widgets["type"].bind("<<ComboboxSelected>>", lambda _e: self._update_basis_choices())
-        self.on_mode_change()
+        if section == "bills":
+            self.widgets["kind"].bind(
+                "<<ComboboxSelected>>", lambda _e: self.on_entry_kind_change())
+            self.on_entry_kind_change()
+        else:
+            self.on_mode_change()
 
     def current_type(self):
         return LABEL_TO_TYPE[self.widgets["type"].get()]
 
     def on_mode_change(self):
         percent = self.widgets["mode"].get() == MODE_PERCENT
-        self.label_widgets["value"].config(text="Percent (%):" if percent else "Amount ($):")
+        if percent:
+            amount_label = "Percent (%):"
+        elif self.section == "bills":
+            entry_kind = ENTRY_KINDS.get(self.widgets["kind"].get(), BILL)
+            amount_label = (
+                "Per-paycheck amount ($):" if entry_kind == DEDUCTION
+                else "Monthly amount ($):"
+            )
+        else:
+            period = PERIODS.get(self.widgets["period"].get(), PERIOD_MONTHLY)
+            amount_label = (
+                "Per-paycheck amount ($):" if period == PERIOD_PAYCHECK
+                else "Monthly amount ($):"
+            )
+        self.label_widgets["value"].config(text=amount_label)
         self.widgets["basis"].config(state="readonly" if percent else "disabled")
+
+    def on_entry_kind_change(self):
+        entry_kind = ENTRY_KINDS.get(self.widgets["kind"].get(), BILL)
+        type_widget = self.widgets["type"]
+        allowed_types = (
+            [TYPE_LABELS["post-tax"]]
+            if entry_kind == BILL
+            else [TYPE_LABELS["post-tax"], TYPE_LABELS["pre-tax"]]
+        )
+        type_widget["values"] = allowed_types
+        if type_widget.get() not in allowed_types:
+            type_widget.set(allowed_types[0])
+        self._update_basis_choices()
+        self.on_mode_change()
 
     def _update_basis_choices(self):
         choices = [(BASIS_GROSS, "pre-tax"), (BASIS_POST, "post-tax")]
@@ -613,6 +1113,7 @@ class AmountModeTab(RecordTab):
         # can't be a percentage of them (that would be circular).
         if self.current_type() == "post-tax":
             choices.append((BASIS_TAXABLE, "taxable"))
+            choices.append((BASIS_AFTER_FEDERAL_FICA_LABEL, BASIS_AFTER_FEDERAL_FICA))
         for inc in self.app.store.data["incomes"]:
             choices.append((f"{inc['source']} ({inc['type']})", f"income:{inc['id']}"))
         self.basis_map = {}
@@ -640,6 +1141,15 @@ class AmountModeTab(RecordTab):
             return self._error("value", "Must be greater than zero.")
 
         rec = {"description": desc, "type": self.current_type()}
+        if self.section == "bills":
+            entry_kind = ENTRY_KINDS.get(self.widgets["kind"].get())
+            if entry_kind is None:
+                return self._error("kind", "Choose whether this is a monthly bill or paycheck deduction.")
+            rec["kind"] = entry_kind
+            rec["period"] = (
+                PERIOD_PAYCHECK if entry_kind == DEDUCTION else PERIOD_MONTHLY)
+        else:
+            rec["period"] = PERIODS.get(self.widgets["period"].get(), PERIOD_MONTHLY)
         if percent:
             if val > 100:
                 return self._error("value", "A percentage can't be more than 100.")
@@ -650,6 +1160,10 @@ class AmountModeTab(RecordTab):
                 return self._error(
                     "basis", "A non-taxable item can't be a percentage of taxable wages "
                              "(taxable wages already depend on it). Pick gross pay or a specific income.")
+            if basis == BASIS_AFTER_FEDERAL_FICA and rec["type"] == "pre-tax":
+                return self._error(
+                    "basis", "A non-taxable item can't be based on after-tax wages. "
+                             "Pick gross pay or a specific income.")
             rec.update(mode="percent", percent=val, basis=basis)
         else:
             rec.update(mode="fixed", amount=val)
@@ -661,6 +1175,13 @@ class AmountModeTab(RecordTab):
         self.widgets["type"].set(TYPE_LABELS.get(rec.get("type"), self.widgets["type"].get()))
         self._update_basis_choices()
         self.widgets["mode"].set(MODE_PERCENT if percent else MODE_FIXED)
+        if self.section == "bills":
+            self.widgets["kind"].set(
+                ENTRY_KIND_LABELS.get(rec.get("kind", BILL), ENTRY_KIND_LABELS[BILL]))
+            self.on_entry_kind_change()
+        else:
+            self.widgets["period"].set(
+                PERIOD_LABELS.get(rec.get("period", PERIOD_MONTHLY), "Monthly"))
         self.on_mode_change()
         self._set_entry("value", f"{rec['percent']:g}" if percent else f"{rec['amount']:.2f}")
         if percent:
@@ -682,15 +1203,15 @@ class AmountModeTab(RecordTab):
 
 
 class AverageBillsTab(RecordTab):
-    """Moving bills: add each new bill under a category; the average updates itself."""
+    """Moving bills: sum entries by month, then average the monthly category totals."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        box = ttk.LabelFrame(self, text="Current averages (count toward your budget)", padding=6)
+        box = ttk.LabelFrame(self, text="Monthly averages (count toward your budget)", padding=6)
         box.pack(fill="x", pady=(10, 0), before=self.list_frame)
-        cols = ("Category", "Average", "Readings", "Latest")
+        cols = ("Category", "Monthly average", "Months used", "Latest month total")
         self.stats_tree = ttk.Treeview(box, columns=cols, show="headings", height=5, selectmode="browse")
-        for c, w in zip(cols, (130, 90, 80, 90)):
+        for c, w in zip(cols, (130, 105, 85, 125)):
             self.stats_tree.heading(c, text=c)
             self.stats_tree.column(c, width=w, anchor="w" if c == "Category" else "e")
         self.stats_tree.pack(fill="x")
@@ -699,10 +1220,11 @@ class AverageBillsTab(RecordTab):
         opts.pack(fill="x", pady=(6, 0))
         ttk.Label(opts, text="Average the last").pack(side="left")
         self.window_var = tk.StringVar(value=str(self.app.store.data["settings"]["avg_window"]))
-        self.spin = ttk.Spinbox(opts, from_=1, to=60, width=4, textvariable=self.window_var,
+        self.spin = ttk.Spinbox(opts, from_=1, to=MAX_AVERAGE_MONTHS, width=4,
+                                textvariable=self.window_var,
                                 command=self.window_changed)
         self.spin.pack(side="left", padx=4)
-        ttk.Label(opts, text="readings").pack(side="left")
+        ttk.Label(opts, text="months with entries").pack(side="left")
         self.spin.bind("<Return>", lambda _e: self.window_changed())
         self.spin.bind("<FocusOut>", lambda _e: self.window_changed())
         ttk.Button(opts, text="Delete category", command=self.delete_category).pack(side="right")
@@ -714,7 +1236,7 @@ class AverageBillsTab(RecordTab):
             n = int(float(self.window_var.get()))
         except ValueError:
             n = 0
-        if n < 1:
+        if not 1 <= n <= MAX_AVERAGE_MONTHS:
             self.window_var.set(str(current))
             return
         if n != current:
@@ -742,7 +1264,7 @@ class AverageBillsTab(RecordTab):
             iid = str(i)
             self._cat_by_iid[iid] = cat
             self.stats_tree.insert("", "end", iid=iid, values=(
-                cat, money(s["avg"]), f"{s['used']} of {s['total']}", money(s["last"])))
+                cat, money(s["avg"]), f"{s['used']} / {s['total']}", money(s["last"])))
 
 
 # --------------------------------------------------------------------------
@@ -754,6 +1276,18 @@ class SummaryTab(ttk.Frame):
         self.app = app
         left = ttk.Frame(self)
         left.pack(side="left", fill="y", padx=(4, 10))
+        view = ttk.Frame(left)
+        view.pack(anchor="w", pady=(0, 6))
+        ttk.Label(view, text="View:").pack(side="left")
+        self.view_var = tk.StringVar(value="monthly")
+        ttk.Radiobutton(
+            view, text="Monthly budget", variable=self.view_var, value="monthly",
+            command=self.refresh,
+        ).pack(side="left", padx=(6, 2))
+        ttk.Radiobutton(
+            view, text="Biweekly paycheck", variable=self.view_var, value="biweekly",
+            command=self.refresh,
+        ).pack(side="left", padx=2)
         self.text = tk.Label(left, justify="left", anchor="nw", font="TkFixedFont")
         self.text.pack(anchor="nw")
 
@@ -765,33 +1299,144 @@ class SummaryTab(ttk.Frame):
         store = self.app.store
         s = store.summary()
         stats = store.category_stats()
-        self._write_text(s)
-        self._draw_charts(s, stats)
+        view = self.view_var.get()
+        self._write_text(s, view)
+        self._draw_charts(s, stats, view)
 
-    def _write_text(self, s):
+    def _write_text(self, s, view):
         def line(label, value):
             return f"{label:<30}{money(value):>14}"
 
         rule = "-" * 44
-        lines = [
-            "PAY (monthly)",
-            line("  Gross pay (taxed income)", s["pre_inc"]),
-            line("  Non-taxable deductions", -s["pre_bills"]),
-            line("  Non-taxable savings", -s["pre_sav"]),
-            rule,
-            line("  TAXABLE WAGES", s["taxable"]),
-            line(f"  Est. tax ({s['rate']:g}%)", -s["tax"]),
-            line("  Post-tax income", s["post_inc"]),
-            rule,
-            line("NET PAY (take-home)", s["net_pay"]),
-            "",
-            "AFTER TAKE-HOME",
-            line("  Post-tax bills", -s["post_bills"]),
-            line("  Average bills", -s["avg_bills"]),
-            line("  Post-tax savings", -s["post_sav"]),
-            rule,
-            line("LEFT OVER", s["left_over"]),
-        ]
+        store = self.app.store
+        if view == "biweekly":
+            get_amount = lambda rec, section: store.biweekly_amount_of(rec, section)
+            lines = [
+                "BIWEEKLY PAYCHECK (26 checks/year)",
+                line("  Gross income", s["biweekly_gross"]),
+                "  Pre-tax payroll deductions:",
+            ]
+            deductions = [
+                r for r in store.data["bills"]
+                if r.get("kind", BILL) == DEDUCTION and r.get("type") == "pre-tax"
+                and not store.automatic_tax_kind(r)
+            ]
+            if deductions:
+                lines.extend(
+                    line(f"    {r['description']}", -get_amount(r, "bills"))
+                    for r in deductions
+                )
+            else:
+                lines.append("    (none)")
+            lines.append("  Pre-tax savings:")
+            savings = [
+                r for r in store.data["savings"]
+                if r.get("type") == "pre-tax" and store.is_paycheck_savings(r)
+            ]
+            if savings:
+                lines.extend(
+                    line(f"    {r['description']}", -get_amount(r, "savings"))
+                    for r in savings
+                )
+            else:
+                lines.append("    (none)")
+            lines.extend([
+                rule,
+                line("  TAXABLE PAY", s["biweekly_taxable"]),
+                line("  Est. federal tax", -s["biweekly_tax"]),
+                line("  Est. Social Security", -s["biweekly_social_security_tax"]),
+                line("  Est. Medicare", -s["biweekly_medicare_tax"]),
+                line("  Est. Ohio tax", -s["biweekly_ohio_tax"]),
+                line("  Est. Centerville city tax", -s["biweekly_centerville_tax"]),
+                line("  Post-tax income", s["biweekly_post_inc"]),
+                rule,
+                line("NET PAY (take-home)", s["biweekly_net_pay"]),
+                "",
+                "AFTER TAKE-HOME (no monthly bills)",
+                "  Post-tax payroll deductions:",
+            ])
+            deductions = [
+                r for r in store.data["bills"]
+                if r.get("kind", BILL) == DEDUCTION and r.get("type") == "post-tax"
+                and not store.automatic_tax_kind(r)
+            ]
+            if deductions:
+                lines.extend(
+                    line(f"    {r['description']}", -get_amount(r, "bills"))
+                    for r in deductions
+                )
+            else:
+                lines.append("    (none)")
+            lines.append("  Post-tax savings:")
+            savings = [
+                r for r in store.data["savings"]
+                if r.get("type") == "post-tax" and store.is_paycheck_savings(r)
+            ]
+            if savings:
+                lines.extend(
+                    line(f"    {r['description']}", -get_amount(r, "savings"))
+                    for r in savings
+                )
+            else:
+                lines.append("    (none)")
+            lines.extend([rule, line("LEFT OVER", s["biweekly_left_over"])])
+        else:
+            lines = [
+                "PAY (monthly budget)",
+                line("  Gross pay (taxed income)", s["pre_inc"]),
+                line("  Pre-tax payroll deductions", -s["pre_deductions"]),
+            ]
+            if s["pre_bills"]:
+                lines.append(line("  Pre-tax bills", -s["pre_bills"]))
+            lines.append("  Pre-tax savings:")
+            savings = [r for r in store.data["savings"] if r.get("type") == "pre-tax"]
+            if savings:
+                lines.extend(
+                    line(f"    {r['description']}", -store.amount_of(r))
+                    for r in savings
+                )
+            else:
+                lines.append("    (none)")
+            lines.extend([
+                rule,
+                line("  TAXABLE WAGES", s["taxable"]),
+                line("  Est. federal income tax", -s["tax"]),
+                line("  Est. Social Security", -s["social_security_tax"]),
+                line("  Est. Medicare", -s["medicare_tax"]),
+                line("  Est. Ohio income tax", -s["ohio_tax"]),
+                line("  Est. Centerville city tax", -s["centerville_tax"]),
+                line("  Post-tax income", s["post_inc"]),
+                rule,
+                line("NET PAY (take-home)", s["net_pay"]),
+                "",
+                "AFTER TAKE-HOME",
+                line("  Post-tax payroll deductions", -s["post_deductions"]),
+                line("  Post-tax bills", -s["post_bills"]),
+                line("  Average bills", -s["avg_bills"]),
+                "  Post-tax savings:",
+            ])
+            savings = [r for r in store.data["savings"] if r.get("type") == "post-tax"]
+            if savings:
+                lines.extend(
+                    line(f"    {r['description']}", -store.amount_of(r))
+                    for r in savings
+                )
+            else:
+                lines.append("    (none)")
+            lines.extend([rule, line("LEFT OVER", s["left_over"])])
+        if view == "biweekly":
+            lines.extend([
+                "",
+                "Roth TSP basis: after federal + Social Security/Medicare, before Ohio/Centerville.",
+                "(Monthly bills are intentionally not included in this view.)",
+            ])
+        elif any(
+                rec.get("mode") == "percent"
+                and rec.get("basis") == BASIS_AFTER_FEDERAL_FICA
+                for rec in store.data["savings"]
+        ):
+            lines.append(
+                "Roth TSP basis: after federal + Social Security/Medicare, before Ohio/Centerville.")
         self.text.config(text="\n".join(lines))
 
     @staticmethod
@@ -805,57 +1450,123 @@ class SummaryTab(ttk.Frame):
         ax.pie([v for _, v in pairs], labels=[l for l, _ in pairs],
                autopct="%1.0f%%", startangle=90, textprops={"fontsize": 8})
 
-    def _draw_charts(self, s, stats):
+    def _draw_charts(self, s, stats, view):
         fig = self.fig
         fig.clear()
         ax1, ax2, ax3, ax4 = fig.subplots(2, 2).flatten()
         store = self.app.store
 
-        # 1) Where gross income goes
-        all_bills = s["pre_bills"] + s["post_bills"]
-        title1 = "Where your income goes"
-        if s["left_over"] < 0:
-            title1 += f"\n(over budget by {money(-s['left_over'])})"
+        if view == "biweekly":
+            gross = s["biweekly_gross"]
+            taxable = s["biweekly_taxable"]
+            net_pay = s["biweekly_net_pay"]
+            total_tax = s["biweekly_total_tax"]
+            deductions = s["biweekly_pre_deductions"] + s["biweekly_post_deductions"]
+            savings = s["biweekly_pre_sav"] + s["biweekly_post_sav"]
+            bills = 0.0
+            avg_bills = 0.0
+            left_over = s["biweekly_left_over"]
+            period_title = "Biweekly paycheck"
+        else:
+            gross = s["gross"]
+            taxable = s["taxable"]
+            net_pay = s["net_pay"]
+            total_tax = s["total_tax"]
+            deductions = s["pre_deductions"] + s["post_deductions"]
+            savings = s["pre_sav"] + s["post_sav"]
+            bills = s["pre_bills"] + s["post_bills"]
+            avg_bills = s["avg_bills"]
+            left_over = s["left_over"]
+            period_title = "Monthly budget"
+
+        title1 = f"Where your {period_title.lower()} goes"
+        if left_over < 0:
+            title1 += f"\n(over budget by {money(-left_over)})"
         self._pie(ax1,
-                  ["Taxes", "Bills", "Average bills", "Savings", "Left over"],
-                  [s["tax"], all_bills, s["avg_bills"], s["pre_sav"] + s["post_sav"],
-                   max(s["left_over"], 0)],
+                  ["Taxes", "Deductions", "Bills", "Average bills", "Savings", "Left over"],
+                  [total_tax, deductions, bills, avg_bills, savings, max(left_over, 0)],
                   title1)
 
-        # 2) Bar overview
-        labels = ["Gross", "Taxable", "Net pay", "Bills", "Savings", "Left over"]
-        values = [s["gross"], s["taxable"], s["net_pay"], all_bills + s["avg_bills"],
-                  s["pre_sav"] + s["post_sav"], s["left_over"]]
-        colors = ["#4C78A8", "#72B7B2", "#54A24B", "#E45756", "#F2B134",
-                  "#54A24B" if s["left_over"] >= 0 else "#B22222"]
+        if view == "biweekly":
+            labels = ["Gross", "Taxable", "Net pay", "Deductions", "Savings", "Left over"]
+            values = [gross, taxable, net_pay, deductions, savings, left_over]
+            colors = [
+                "#4C78A8", "#72B7B2", "#54A24B", "#E45756", "#F2B134",
+                "#54A24B" if left_over >= 0 else "#B22222",
+            ]
+        else:
+            labels = ["Gross", "Taxable", "Net pay", "Deductions", "Bills", "Savings", "Left over"]
+            values = [gross, taxable, net_pay, deductions, bills + avg_bills, savings, left_over]
+            colors = [
+                "#4C78A8", "#72B7B2", "#54A24B", "#E45756", "#E45756", "#F2B134",
+                "#54A24B" if left_over >= 0 else "#B22222",
+            ]
         bars = ax2.bar(labels, values, color=colors)
         ax2.bar_label(bars, labels=[money(v) for v in values], fontsize=7, padding=2)
-        ax2.set_title("Monthly overview", fontsize=10)
+        ax2.set_title(f"{period_title} overview", fontsize=10)
         ax2.tick_params(axis="x", labelsize=8)
         ax2.tick_params(axis="y", labelsize=8)
         ax2.axhline(0, color="#888", linewidth=0.8)
 
-        # 3) Bills by item (fixed/percentage bills + average-bill categories)
+        # 3) Show only the items used in the active summary.
         by_item = {}
-        for b in store.data["bills"]:
-            by_item[b["description"]] = by_item.get(b["description"], 0) + store.amount_of(b)
-        for cat, st in stats.items():
-            by_item[f"{cat} (avg)"] = st["avg"]
-        self._pie(ax3, list(by_item.keys()), list(by_item.values()), "Bills by item")
+        if view == "biweekly":
+            for record in store.data["bills"]:
+                if (record.get("kind", BILL) == DEDUCTION
+                        and not store.automatic_tax_kind(record)):
+                    by_item[record["description"]] = (
+                        by_item.get(record["description"], 0)
+                        + store.biweekly_amount_of(record, "bills")
+                    )
+            for record in store.data["savings"]:
+                if not store.is_paycheck_savings(record):
+                    continue
+                by_item[record["description"]] = (
+                    by_item.get(record["description"], 0)
+                    + store.biweekly_amount_of(record, "savings")
+                )
+            item_title = "Paycheck deductions & savings"
+        else:
+            for bill in store.data["bills"]:
+                if bill.get("kind", BILL) != BILL or store.automatic_tax_kind(bill):
+                    continue
+                by_item[bill["description"]] = (
+                    by_item.get(bill["description"], 0) + store.amount_of(bill))
+            for category, stat in stats.items():
+                by_item[f"{category} (avg)"] = stat["avg"]
+            item_title = "Monthly bills by item"
+        self._pie(ax3, list(by_item.keys()), list(by_item.values()), item_title)
 
-        # 4) Average-bill history
-        ax4.set_title("Average bill history", fontsize=10)
-        if stats:
-            for cat, st in sorted(stats.items()):
-                ys = [e["amount"] for e in st["entries"]]
-                line, = ax4.plot(range(1, len(ys) + 1), ys, marker="o", label=cat)
-                ax4.axhline(st["avg"], color=line.get_color(), linestyle="--", alpha=0.5)
-            ax4.xaxis.set_major_locator(MaxNLocator(integer=True))
-            ax4.set_xlabel("Reading #  (dashed = current average)", fontsize=8)
+        # 4) Average-bill history is monthly, so keep it out of paycheck view.
+        if view == "biweekly":
+            ax4.set_title("Monthly bill history", fontsize=10)
+            ax4.text(
+                0.5, 0.5, "Switch to Monthly budget to view bills",
+                ha="center", va="center", transform=ax4.transAxes,
+            )
+            ax4.set_axis_off()
+        elif stats:
+            ax4.set_title("Monthly totals by category", fontsize=10)
+            months = sorted({
+                entry["month"]
+                for stat in stats.values()
+                for entry in stat["entries"]
+            })
+            month_positions = {month: i + 1 for i, month in enumerate(months)}
+            for category, stat in sorted(stats.items()):
+                entries = stat["entries"]
+                x_values = [month_positions[entry["month"]] for entry in entries]
+                y_values = [entry["amount"] for entry in entries]
+                line, = ax4.plot(x_values, y_values, marker="o", label=category)
+                ax4.axhline(stat["avg"], color=line.get_color(), linestyle="--", alpha=0.5)
+            ax4.set_xticks(list(month_positions.values()))
+            ax4.set_xticklabels(months, rotation=45, ha="right")
+            ax4.set_xlabel("Month totals (dashed = recent monthly average)", fontsize=8)
             ax4.tick_params(labelsize=8)
             ax4.legend(fontsize=8)
         else:
-            ax4.text(0.5, 0.5, "No average bills yet", ha="center", va="center", transform=ax4.transAxes)
+            ax4.set_title("Monthly totals by category", fontsize=10)
+            ax4.text(0.5, 0.5, "No monthly bill data yet", ha="center", va="center", transform=ax4.transAxes)
             ax4.set_axis_off()
 
         fig.tight_layout()
@@ -883,13 +1594,23 @@ class FinanceApp:
         bar = ttk.Frame(self.root, padding=(10, 8))
         bar.pack(fill="x")
 
-        ttk.Label(bar, text="Estimated tax rate (%):").pack(side="left")
-        self.tax_var = tk.StringVar()
-        tax = ttk.Entry(bar, textvariable=self.tax_var, width=6)
-        tax.pack(side="left", padx=(4, 8))
-        ttk.Button(bar, text="Apply", command=self.apply_tax).pack(side="left")
-        tax.bind("<Return>", lambda _e: self.apply_tax())
-        tax.bind("<FocusOut>", lambda _e: self.apply_tax())
+        ttk.Label(bar, text="Federal filing status:").pack(side="left")
+        self.filing_status_var = tk.StringVar()
+        status = ttk.Combobox(
+            bar, textvariable=self.filing_status_var, values=FILING_STATUSES,
+            state="readonly", width=27)
+        status.pack(side="left", padx=(4, 8))
+        ttk.Button(bar, text="Apply", command=self.apply_filing_status).pack(side="left")
+        status.bind("<<ComboboxSelected>>", lambda _e: self.apply_filing_status())
+
+        ttk.Label(bar, text="Ohio exemptions (people):").pack(side="left", padx=(8, 2))
+        self.ohio_exemptions_var = tk.StringVar()
+        exemptions = ttk.Spinbox(
+            bar, from_=1, to=10, textvariable=self.ohio_exemptions_var, width=3,
+            command=self.apply_ohio_exemptions)
+        exemptions.pack(side="left")
+        exemptions.bind("<Return>", lambda _e: self.apply_ohio_exemptions())
+        exemptions.bind("<FocusOut>", lambda _e: self.apply_ohio_exemptions())
 
         ttk.Button(bar, text="Save As…", command=self.save_as).pack(side="right")
         ttk.Button(bar, text="Open…", command=self.open_file).pack(side="right", padx=6)
@@ -902,18 +1623,26 @@ class FinanceApp:
         right = "e"
 
         # Income
-        self.income_tab = RecordTab(
+        self.income_tab = IncomeTab(
             self.nb, self, "incomes",
             fields=[
                 {"key": "amount", "label": "Amount:", "kind": "money"},
                 {"key": "source", "label": "Source:", "kind": "text", "required": True},
                 {"key": "type", "label": "Type:", "kind": "choice", "values": TAX_TYPES},
+                {"key": "frequency", "label": "Pay type:", "kind": "choice",
+                 "values": list(INCOME_FREQUENCIES)},
             ],
-            columns=[("Source", 260, "w"), ("Type", 90, "w"), ("Amount", 110, right)],
-            row_fn=lambda r: (r["source"], r["type"], money(r["amount"])),
-            total_fn=lambda st: "Total: " + money(sum(r["amount"] for r in st.data["incomes"])),
-            hint="Enter your job's gross pay as 'pre-tax' (tax is estimated on it, after non-taxable "
-                 "deductions are removed); 'post-tax' income isn't taxed again. "
+            columns=[("Source", 190, "w"), ("Type", 90, "w"), ("Pay type", 190, "w"),
+                     ("Monthly budget", 125, right)],
+            row_fn=lambda r: (
+                r["source"], r["type"],
+                INCOME_FREQUENCY_LABELS.get(r.get("frequency", INCOME_MONTHLY), "Monthly amount"),
+                money(r["amount"])),
+            total_fn=lambda st: "Monthly budget total: "
+            + money(sum(r["amount"] for r in st.data["incomes"])),
+            hint="Enter gross pay as pre-tax. Choose annual salary for biweekly pay; the monthly "
+                 "budget uses two checks (annual salary / 13), leaving the two extra checks out. "
+                 "Post-tax income is not taxed again. "
                  "Got a raise? Select the income and click Edit selected - every percentage-based "
                  "deduction and saving tied to it updates automatically.",
             delete_warning=self._income_delete_warning,
@@ -928,13 +1657,16 @@ class FinanceApp:
 
         self.bill_tab = AmountModeTab(
             left, self, "bills", ["post-tax", "pre-tax"],
-            columns=[("Description", 130, "w"), ("Tax treatment", 95, "w"), ("Details", 160, "w"),
-                     ("Amount", 90, right)],
+            columns=[("Description", 125, "w"), ("Entry type", 125, "w"),
+                     ("Tax treatment", 95, "w"), ("Details", 145, "w"),
+                     ("Monthly budget", 100, right)],
             row_fn=self._amount_row,
             total_fn=lambda st: "Total: " + money(sum(st.amount_of(r) for r in st.data["bills"])),
-            hint="Non-taxable items (health insurance, HSA, dental...) come out of your gross pay and "
-                 "LOWER your taxable wages. Post-tax items come out of take-home pay. "
-                 "Amounts can be fixed or a percentage of an income.",
+            hint="Bills are monthly expenses. Deductions are taken from every paycheck; "
+                 "their monthly budget amount uses two paychecks. Deductions can be pre-tax "
+                 "(lower taxable wages) or post-tax. "
+                 "Federal Tax, State Tax, and Local Tax entries use the automatic estimates "
+                 "(Local Tax is treated as Centerville).",
         )
         self.bill_tab.pack(fill="both", expand=True)
 
@@ -947,10 +1679,11 @@ class FinanceApp:
             ],
             columns=[("Category", 130, "w"), ("Date", 100, "w"), ("Amount", 90, right)],
             row_fn=lambda r: (r["category"], r["date"], money(r["amount"])),
-            total_fn=lambda st: "Budgeted (sum of averages): "
+            total_fn=lambda st: "Budgeted monthly total: "
             + money(sum(s["avg"] for s in st.category_stats().values())),
-            hint="For bills that change (electric, groceries...). Add each new bill under the "
-                 "same category and the average updates automatically.",
+            hint="For changing bills (electric, gas, groceries...), add every charge under the "
+                 "same category. Entries are totaled by calendar month, then averaged across the "
+                 "last N months with entries.",
         )
         self.avg_tab.pack(fill="both", expand=True)
 
@@ -963,7 +1696,8 @@ class FinanceApp:
             total_fn=lambda st: "Total: " + money(sum(st.amount_of(r) for r in st.data["savings"])),
             hint="Non-taxable savings (401k, HSA...) lower your taxable wages; post-tax savings "
                  "(Roth, emergency fund...) come out of take-home. Fixed amount or a percentage "
-                 "of an income.",
+                 "of an income. You can enter a monthly amount or a per-paycheck amount; "
+                 "the monthly budget assumes two checks.",
         )
 
         self.summary_tab = SummaryTab(self.nb, self)
@@ -977,10 +1711,33 @@ class FinanceApp:
     # ---- helpers for the tabs ---------------------------------------------------
     def _amount_row(self, r):
         st = self.store
+        is_bill = "kind" in r
+        entry_type = ENTRY_KIND_LABELS.get(r.get("kind"), ENTRY_KIND_LABELS[BILL])
+        tax_kind = st.automatic_tax_kind(r)
+        if tax_kind:
+            details = {
+                "federal": "Federal estimate",
+                "social_security": "Social Security estimate",
+                "medicare": "Medicare estimate",
+                "ohio": "Ohio estimate",
+                "centerville": "Centerville estimate",
+            }[tax_kind]
+            if is_bill:
+                return (
+                    r["description"], entry_type, TYPE_SHORT[r["type"]],
+                    details, money(st.amount_of(r)),
+                )
+            return (r["description"], TYPE_SHORT[r["type"]], details, money(st.amount_of(r)))
         if r.get("mode", "fixed") == "percent":
             details = f"{r['percent']:g}% of {st.basis_text(r['basis'])}"
         else:
             details = "Fixed"
+        if is_bill:
+            return (
+                r["description"], entry_type, TYPE_SHORT[r["type"]],
+                details, money(st.amount_of(r)),
+            )
+        details += " / " + PERIOD_LABELS.get(r.get("period", PERIOD_MONTHLY), "Monthly").lower()
         return (r["description"], TYPE_SHORT[r["type"]], details, money(st.amount_of(r)))
 
     def _income_delete_warning(self, ids):
@@ -992,7 +1749,8 @@ class FinanceApp:
 
     # ---- refresh / settings -----------------------------------------------------
     def refresh_all(self):
-        self.tax_var.set(f"{self.store.data['settings']['tax_rate']:g}")
+        self.filing_status_var.set(self.store.data["settings"]["filing_status"])
+        self.ohio_exemptions_var.set(str(self.store.data["settings"]["ohio_exemptions"]))
         path = self.store.path
         self.file_label.config(
             text=f"File: {os.path.basename(path)}" if path
@@ -1000,18 +1758,28 @@ class FinanceApp:
         for tab in self.tabs:
             tab.refresh()
 
-    def apply_tax(self):
-        current = self.store.data["settings"]["tax_rate"]
+    def apply_filing_status(self):
+        status = self.filing_status_var.get()
+        if status not in FILING_STATUSES:
+            messagebox.showerror("Filing status", "Choose a valid federal filing status.")
+            self.filing_status_var.set(self.store.data["settings"]["filing_status"])
+            return
+        if status != self.store.data["settings"]["filing_status"]:
+            self.store.set_settings(filing_status=status)
+            self.refresh_all()
+
+    def apply_ohio_exemptions(self):
+        current = self.store.data["settings"]["ohio_exemptions"]
         try:
-            rate = float(self.tax_var.get())
-            if not 0 <= rate <= 100:
+            exemptions = int(self.ohio_exemptions_var.get())
+            if not 1 <= exemptions <= 10:
                 raise ValueError
         except ValueError:
-            messagebox.showerror("Tax rate", "Tax rate must be a number from 0 to 100.")
-            self.tax_var.set(f"{current:g}")
+            messagebox.showerror("Ohio exemptions", "Enter a number from 1 to 10.")
+            self.ohio_exemptions_var.set(str(current))
             return
-        if rate != current:
-            self.store.set_settings(tax_rate=rate)
+        if exemptions != current:
+            self.store.set_settings(ohio_exemptions=exemptions)
             self.refresh_all()
 
     # ---- files ----------------------------------------------------------------------
@@ -1039,7 +1807,7 @@ class FinanceApp:
         except (OSError, ValueError, csv.Error):
             messagebox.showerror(
                 "Open", "That file isn't a Finance Tracker CSV.\nIt needs these columns: "
-                + ", ".join(CSV_FIELDS))
+                + ", ".join(LEGACY_CSV_FIELDS))
             return
         self.refresh_all()
         self._warn_if_rows_skipped()
