@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+
+{% block title %}Moving bills · {{ app_name }}{% endblock %}
+
+{% block content %}
+  <h1>Moving bills</h1>
+  <p class="subtitle">For bills that change, such as groceries or electric. Add each charge, and the budget uses the category's monthly average.</p>
+
+  <form id="record-form" class="active">
+    <div class="form-grid">
+      <label>
+        Category
+        <input type="text" id="category" list="categories" autocomplete="off" required />
+        <datalist id="categories"></datalist>
+      </label>
+      <label>
+        Amount ($)
+        <input type="text" inputmode="decimal" id="amount" autocomplete="off" required />
+      </label>
+      <label>
+        Date
+        <input type="date" id="date" required />
+      </label>
+    </div>
+    {% with add_label = "Add charge" %}{% include "_form_actions.html" %}{% endwith %}
+  </form>
+
+  <div class="section-row">
+    <h2 class="section-heading">Monthly averages</h2>
+    <span class="list-total" id="averages-total"></span>
+  </div>
+  <div class="form-grid">
+    <label>
+      Average the most recent
+      <select id="avg-window">
+        {% for months in range(1, max_months + 1) %}
+        <option value="{{ months }}">{{ months }} {{ "month" if months == 1 else "months" }} with entries</option>
+        {% endfor %}
+      </select>
+    </label>
+  </div>
+  <br />
+  <div class="recipe-list" id="averages"></div>
+
+  {% with list_title = "All charges" %}{% include "_record_list.html" %}{% endwith %}
+{% endblock %}
+
+{% block scripts %}
+  <script src="/static/records.js?v={{ static_version }}"></script>
+  <script src="/static/charges.js?v={{ static_version }}"></script>
+{% endblock %}

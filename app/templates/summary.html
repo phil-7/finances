@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+
+{% block content %}
+  <h1>{{ app_name }}</h1>
+  <p class="subtitle">Estimated with {{ tax_year }} federal, FICA, Ohio and Centerville rates, filing as: <span id="filing">...</span>. For budgeting, not for a tax return.</p>
+
+  <div class="mode-toggle" id="view-toggle">
+    <button type="button" data-view="monthly" class="active">Monthly budget</button>
+    <button type="button" data-view="biweekly">Biweekly paycheck</button>
+  </div>
+
+  <div class="stats" id="stats"></div>
+  <p class="hint" id="view-note"></p>
+
+  <div class="columns">
+    <section>
+      <h2 class="section-heading">From gross to left over</h2>
+      <table><tbody id="lines"></tbody></table>
+    </section>
+    <div>
+      <section>
+        <h2 class="section-heading">Where it goes</h2>
+        <div id="allocation"></div>
+      </section>
+      <section>
+        <h2 class="section-heading" id="items-title">Monthly bills by item</h2>
+        <div id="items"></div>
+      </section>
+    </div>
+  </div>
+
+  <section id="history-section">
+    <h2 class="section-heading">Moving bills by month</h2>
+    <div class="category-charts" id="history"></div>
+    <details>
+      <summary>Show as a table</summary>
+      <div class="table-scroll"><table id="history-table"></table></div>
+    </details>
+  </section>
+  <div class="tooltip" id="tooltip" hidden></div>
+{% endblock %}
+
+{% block scripts %}
+  <script src="/static/summary.js?v={{ static_version }}"></script>
+{% endblock %}

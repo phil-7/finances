@@ -1,0 +1,15 @@
+services:
+  finances:
+    build: .
+    container_name: finances
+    # Your own user and group ID (run `id`), so files in ./data stay yours.
+    user: "1000:1000"
+    environment:
+      TZ: America/New_York # Dates default to today, which should be today in Ohio
+    ports:
+      # 127.0.0.1 keeps this off the home network, because the app has no login.
+      # Tailscale runs on the Pi itself, so it can still reach it.
+      - "127.0.0.1:8001:8000"
+    volumes:
+      - ./data:/app/data # The database lives on the host and survives rebuilds
+    restart: unless-stopped

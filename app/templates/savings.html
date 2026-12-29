@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+
+{% block title %}Savings · {{ app_name }}{% endblock %}
+
+{% block content %}
+  <h1>Savings</h1>
+  <p class="subtitle">Pre-tax savings (401k, HSA) lower your taxable wages. Post-tax savings (Roth, emergency fund) come out of take-home pay.</p>
+
+  <form id="record-form" class="active">
+    <div class="form-grid">
+      <label>
+        Description
+        <input type="text" id="name" autocomplete="off" required />
+      </label>
+      <label>
+        How often
+        <select id="period">
+          <option value="monthly">Monthly</option>
+          <option value="per_paycheck">Per paycheck</option>
+        </select>
+      </label>
+      {% include "_amount_fields.html" %}
+    </div>
+    {% with add_label = "Add savings" %}{% include "_form_actions.html" %}{% endwith %}
+  </form>
+
+  {% with list_title = "Your savings" %}{% include "_record_list.html" %}{% endwith %}
+{% endblock %}
+
+{% block scripts %}
+  <script src="/static/records.js?v={{ static_version }}"></script>
+  <script src="/static/amount-fields.js?v={{ static_version }}"></script>
+  <script src="/static/savings.js?v={{ static_version }}"></script>
+{% endblock %}

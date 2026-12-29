@@ -1,0 +1,19 @@
+.venv/
+.git/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+data/
+.env
+*.log
+
+# Not needed in the image, and the CSVs are personal
+*.csv
+*.CSV
+*.db
+*.xls*
+*.pdf
+finances.py
+src/
+tests/

@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+
+{% block title %}Bills &amp; deductions · {{ app_name }}{% endblock %}
+
+{% block content %}
+  <h1>Bills &amp; deductions</h1>
+  <p class="subtitle">Bills are paid monthly. Deductions come out of every paycheck, and count twice in the monthly budget.</p>
+
+  <form id="record-form" class="active">
+    <div class="form-grid">
+      <label>
+        Description
+        <input type="text" id="name" autocomplete="off" required />
+      </label>
+      <label>
+        Entry type
+        <select id="kind">
+          <option value="bill">Monthly bill</option>
+          <option value="deduction">Paycheck deduction</option>
+        </select>
+      </label>
+      {% include "_amount_fields.html" %}
+    </div>
+    <p class="hint">Taxes are estimated for you, so you don't need to add them here.</p>
+    {% with add_label = "Add entry" %}{% include "_form_actions.html" %}{% endwith %}
+  </form>
+
+  {% with list_title = "Your bills and deductions" %}{% include "_record_list.html" %}{% endwith %}
+{% endblock %}
+
+{% block scripts %}
+  <script src="/static/records.js?v={{ static_version }}"></script>
+  <script src="/static/amount-fields.js?v={{ static_version }}"></script>
+  <script src="/static/bills.js?v={{ static_version }}"></script>
+{% endblock %}

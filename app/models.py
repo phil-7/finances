@@ -1,0 +1,69 @@
+from datetime import date
+
+from sqlalchemy import Column, Date, Float, ForeignKey, Integer, String
+
+from app.database import Base
+
+
+class Income(Base):
+    __tablename__ = "incomes"
+
+    id = Column(Integer, primary_key=True)
+    name = Column(String, nullable=False)
+    tax_type = Column(String, nullable=False)  # pre-tax (gross pay) / post-tax (not taxed again)
+    frequency = Column(String, nullable=False)  # monthly / salary
+    amount = Column(Float, nullable=False)  # as entered: a year's pay for a salary, else a month's
+    date = Column(Date, default=date.today, nullable=False)
+
+
+class Bill(Base):
+    """A monthly bill, or a deduction taken from every paycheck."""
+
+    __tablename__ = "bills"
+
+    id = Column(Integer, primary_key=True)
+    name = Column(String, nullable=False)
+    kind = Column(String, nullable=False)  # bill (monthly) / deduction (per paycheck)
+    tax_type = Column(String, nullable=False)  # pre-tax lowers taxable wages
+    mode = Column(String, nullable=False)  # fixed / percent
+    value = Column(Float, nullable=False)  # dollars or percent, depending on mode
+    basis = Column(String, nullable=True)  # what a percentage is of
+    # Set when basis is "income". Becomes NULL if that income is deleted.
+    basis_income_id = Column(Integer, ForeignKey("incomes.id", ondelete="SET NULL"), nullable=True)
+    date = Column(Date, default=date.today, nullable=False)
+
+
+class Saving(Base):
+    __tablename__ = "savings"
+
+    id = Column(Integer, primary_key=True)
+    name = Column(String, nullable=False)
+    period = Column(String, nullable=False)  # monthly / per_paycheck
+    tax_type = Column(String, nullable=False)
+    mode = Column(String, nullable=False)
+    value = Column(Float, nullable=False)
+    basis = Column(String, nullable=True)
+    basis_income_id = Column(Integer, ForeignKey("incomes.id", ondelete="SET NULL"), nullable=True)
+    date = Column(Date, default=date.today, nullable=False)
+
+
+class Charge(Base):
+    """One charge for a bill that varies, such as groceries. Budgeted as a monthly average."""
+
+    __tablename__ = "charges"
+
+    id = Column(Integer, primary_key=True)
+    category = Column(String, nullable=False, index=True)
+    amount = Column(Float, nullable=False)
+    date = Column(Date, nullable=False)
+
+
+class Settings(Base):
+    """Always exactly one row, with id 1."""
+
+    __tablename__ = "settings"
+
+    id = Column(Integer, primary_key=True)
+    filing_status = Column(String, default="Single", nullable=False)
+    ohio_exemptions = Column(Integer, default=1, nullable=False)
+    avg_window = Column(Integer, default=6, nullable=False)

@@ -1,0 +1,22 @@
+      <label>
+        Tax treatment
+        <select id="tax-type">
+          <option value="post-tax">Post-tax (take-home)</option>
+          <option value="pre-tax">Pre-tax (untaxed)</option>
+        </select>
+      </label>
+      <label>
+        Amount is
+        <select id="mode">
+          <option value="fixed">A fixed amount</option>
+          <option value="percent">A percentage of income</option>
+        </select>
+      </label>
+      <label>
+        <span id="value-label">Monthly amount ($)</span>
+        <input type="text" inputmode="decimal" id="value" autocomplete="off" required />
+      </label>
+      <label id="basis-field" hidden>
+        Percentage of
+        <select id="basis"></select>
+      </label>

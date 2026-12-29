@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+
+{% block title %}Settings · {{ app_name }}{% endblock %}
+
+{% block content %}
+  <h1>Settings</h1>
+  <p class="subtitle">Used for the {{ tax_year }} tax estimates.</p>
+
+  <form id="settings-form" class="active">
+    <div class="form-grid">
+      <label>
+        Federal filing status
+        <select id="filing-status">
+          {% for status in filing_statuses %}
+          <option>{{ status }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>
+        Ohio exemptions (people)
+        <select id="ohio-exemptions">
+          {% for count in range(1, max_exemptions + 1) %}
+          <option>{{ count }}</option>
+          {% endfor %}
+        </select>
+      </label>
+    </div>
+    <div class="form-actions">
+      <button type="submit" class="submit-btn">Save settings</button>
+    </div>
+  </form>
+
+  <h2 class="section-heading">Export</h2>
+  <p class="hint">Download everything as a CSV. The desktop app can open it too.</p>
+  <br />
+  <a class="small-btn" href="/api/csv" download>Download CSV</a>
+
+  <h2 class="section-heading">Import</h2>
+  <p class="hint">Load a Finance Tracker CSV. It replaces everything in the app, so download a copy first.</p>
+  <br />
+  <form id="import-form" class="active">
+    <div class="form-grid">
+      <label>
+        CSV file
+        <input type="file" id="csv-file" accept=".csv,text/csv" required />
+      </label>
+    </div>
+    <div class="form-actions">
+      <button type="submit" class="submit-btn">Import and replace</button>
+    </div>
+  </form>
+{% endblock %}
+
+{% block scripts %}
+  <script src="/static/settings.js?v={{ static_version }}"></script>
+{% endblock %}

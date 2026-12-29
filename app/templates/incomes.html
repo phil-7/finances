@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+
+{% block title %}Income · {{ app_name }}{% endblock %}
+
+{% block content %}
+  <h1>Income</h1>
+  <p class="subtitle">Enter gross pay as pre-tax. Post-tax income isn't taxed again. After a raise, edit the income and every percentage based on it follows.</p>
+
+  <form id="record-form" class="active">
+    <div class="form-grid">
+      <label>
+        Source
+        <input type="text" id="name" autocomplete="off" required />
+      </label>
+      <label>
+        Pay type
+        <select id="frequency">
+          <option value="salary">Annual salary (26 paychecks)</option>
+          <option value="monthly">Monthly amount</option>
+        </select>
+      </label>
+      <label>
+        <span id="amount-label">Annual salary ($)</span>
+        <input type="text" inputmode="decimal" id="amount" autocomplete="off" required />
+      </label>
+      <label>
+        Tax treatment
+        <select id="tax-type">
+          <option value="pre-tax">Pre-tax (gross pay)</option>
+          <option value="post-tax">Post-tax</option>
+        </select>
+      </label>
+    </div>
+    {% with add_label = "Add income" %}{% include "_form_actions.html" %}{% endwith %}
+  </form>
+
+  {% with list_title = "Your income" %}{% include "_record_list.html" %}{% endwith %}
+{% endblock %}
+
+{% block scripts %}
+  <script src="/static/records.js?v={{ static_version }}"></script>
+  <script src="/static/incomes.js?v={{ static_version }}"></script>
+{% endblock %}
