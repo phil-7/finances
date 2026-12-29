@@ -4,13 +4,15 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app import csv_files
 from app.database import Base, enable_foreign_keys, get_db
 from app.main import app
 
 
 @pytest.fixture
-def client():
+def client(tmp_path, monkeypatch):
     """A test client with its own empty in-memory database. Never touches data/."""
+    monkeypatch.setattr(csv_files, "CSV_DIR", tmp_path / "csv")
     engine = create_engine(
         "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
     )

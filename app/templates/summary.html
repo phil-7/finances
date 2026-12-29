@@ -2,7 +2,27 @@
 
 {% block content %}
   <h1>{{ app_name }}</h1>
-  <p class="subtitle">Estimated with {{ tax_year }} federal, FICA, Ohio and Centerville rates, filing as: <span id="filing">...</span>. For budgeting, not for a tax return.</p>
+  <p class="subtitle">Estimated with {{ tax_year }} federal, FICA, state and local rates, filing as: <span id="filing">...</span>. For budgeting, not for a tax return.</p>
+
+  <div class="form-grid" id="location">
+    <label>
+      State
+      <select id="state"></select>
+    </label>
+    <label id="place-search-field" hidden>
+      Find a city
+      <input type="text" id="place-search" placeholder="Type part of the name" autocomplete="off" />
+    </label>
+    <label>
+      City or county
+      <select id="place"></select>
+    </label>
+    <label id="local-rate-field" hidden>
+      Local income tax rate (%)
+      <input type="text" id="local-rate" inputmode="decimal" autocomplete="off" />
+    </label>
+  </div>
+  <div id="tax-notes"></div>
 
   <div class="mode-toggle" id="view-toggle">
     <button type="button" data-view="monthly" class="active">Monthly budget</button>
@@ -41,5 +61,6 @@
 {% endblock %}
 
 {% block scripts %}
+  <script src="/static/locations.js?v={{ static_version }}"></script>
   <script src="/static/summary.js?v={{ static_version }}"></script>
 {% endblock %}

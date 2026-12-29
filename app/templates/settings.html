@@ -4,7 +4,7 @@
 
 {% block content %}
   <h1>Settings</h1>
-  <p class="subtitle">Used for the {{ tax_year }} tax estimates.</p>
+  <p class="subtitle">Used for the {{ tax_year }} tax estimates. Choose the state and city on the <a href="/" style="color: inherit">Summary</a> page.</p>
 
   <form id="settings-form" class="active">
     <div class="form-grid">
@@ -17,7 +17,7 @@
         </select>
       </label>
       <label>
-        Ohio exemptions (people)
+        People on your tax return
         <select id="ohio-exemptions">
           {% for count in range(1, max_exemptions + 1) %}
           <option>{{ count }}</option>
@@ -30,23 +30,33 @@
     </div>
   </form>
 
-  <h2 class="section-heading">Export</h2>
-  <p class="hint">Download everything as a CSV. The desktop app can open it too.</p>
+  <h2 class="section-heading">Save to the Pi</h2>
+  <p class="hint">Keeps a copy of everything as a CSV on the Pi. The desktop app can open it too.</p>
   <br />
-  <a class="small-btn" href="/api/csv" download>Download CSV</a>
-
-  <h2 class="section-heading">Import</h2>
-  <p class="hint">Load a Finance Tracker CSV. It replaces everything in the app, so download a copy first.</p>
-  <br />
-  <form id="import-form" class="active">
+  <form id="save-form" class="active">
     <div class="form-grid">
       <label>
-        CSV file
-        <input type="file" id="csv-file" accept=".csv,text/csv" required />
+        File name
+        <input type="text" id="save-name" maxlength="84" autocomplete="off" required />
       </label>
     </div>
     <div class="form-actions">
-      <button type="submit" class="submit-btn">Import and replace</button>
+      <button type="submit" class="submit-btn">Save CSV</button>
+    </div>
+  </form>
+
+  <h2 class="section-heading">Open from the Pi</h2>
+  <p class="hint">Opening a CSV replaces everything in the app, so save a copy first.</p>
+  <br />
+  <form id="open-form" class="active">
+    <div class="form-grid">
+      <label>
+        CSV file
+        <select id="open-name" required></select>
+      </label>
+    </div>
+    <div class="form-actions">
+      <button type="submit" class="submit-btn">Open and replace</button>
     </div>
   </form>
 {% endblock %}

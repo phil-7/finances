@@ -6,7 +6,7 @@ so the two extra checks each year are deliberately left out of it.
 
 from sqlalchemy.orm import Session
 
-from app import taxes
+from app import locations, taxes
 from app.models import Bill, Charge, Income, Saving, Settings
 from app.settings import get_settings
 
@@ -25,21 +25,29 @@ AUTOMATIC_TAX_NAMES = {
     "federal": ("federal tax", "federal income tax"),
     "social_security": ("social security", "social security tax", "oasdi"),
     "medicare": ("medicare", "medicare tax"),
-    "ohio": ("state tax", "ohio tax", "ohio state tax"),
-    "centerville": (
+    "state": (
+        "state tax",
+        "state income tax",
+        *(
+            f"{state['name'].casefold()} {ending}"
+            for state in locations.STATES.values()
+            for ending in ("tax", "state tax", "income tax")
+        ),
+    ),
+    "local": (
         "local tax",
+        "local income tax",
         "city tax",
         "centerville tax",
         "centerville city tax",
         "centerville income tax",
     ),
 }
-TAX_LABELS = {
+# The state and local taxes are named after the place, in Budget.
+FEDERAL_TAX_LABELS = {
     "federal": "Federal income tax",
     "social_security": "Social Security",
     "medicare": "Medicare",
-    "ohio": "Ohio income tax",
-    "centerville": "Centerville city tax",
 }
 
 
@@ -79,6 +87,9 @@ class Budget:
         self.bills = bills
         self.savings = savings
         self.charges = charges
+        self.place = locations.find_place(settings.state, settings.place, settings.local_rate)
+        state_label, local_label = locations.tax_labels(settings.state, settings.place, self.place)
+        self.tax_labels = {**FEDERAL_TAX_LABELS, "state": state_label, "local": local_label}
 
     # --- income ---
 
@@ -114,13 +125,20 @@ class Budget:
         return max(self.annual_gross_wages() - self._annual_pre_tax(self.bills), 0.0)
 
     def annual_taxes(self) -> dict[str, float]:
-        wages, fica_wages = self.annual_taxable_wages(), self.annual_fica_wages()
+        status = self.settings.filing_status
+        pay = taxes.Pay(
+            gross=self.annual_gross_wages(),
+            taxable=self.annual_taxable_wages(),
+            fica=self.annual_fica_wages(),
+        )
+        rules = locations.STATES[self.settings.state]
+        state = taxes.state_tax(rules, status, self.settings.ohio_exemptions, pay)
         return {
-            "federal": taxes.federal_tax(wages, self.settings.filing_status),
-            "social_security": taxes.social_security_tax(fica_wages),
-            "medicare": taxes.medicare_tax(fica_wages),
-            "ohio": taxes.ohio_tax(wages, self.settings.ohio_exemptions),
-            "centerville": taxes.centerville_tax(self.annual_gross_wages()),
+            "federal": taxes.federal_tax(pay.taxable, status),
+            "social_security": taxes.social_security_tax(pay.fica),
+            "medicare": taxes.medicare_tax(pay.fica),
+            "state": state.tax,
+            "local": taxes.local_tax(self.place, status, pay, state),
         }
 
     def _to_monthly(self, annual: float) -> float:
@@ -186,7 +204,7 @@ class Budget:
 
     def details(self, entry: Bill | Saving) -> str:
         if tax := _tax_of(entry):
-            return f"Automatic {TAX_LABELS[tax]} estimate"
+            return f"Automatic {self.tax_labels[tax]} estimate"
         when = "per paycheck" if _per_paycheck(entry) else "monthly"
         if entry.mode == "fixed":
             return f"${entry.value:,.2f} {when}"
@@ -303,7 +321,7 @@ class Budget:
         spend(pre_deductions + pre_bills + pre_savings)
         line("Taxable pay", taxable, "total")
         for tax, owed_amount in owed.items():
-            line(TAX_LABELS[tax], -owed_amount)
+            line(self.tax_labels[tax], 0 - owed_amount)  # 0 - 0 avoids showing "-$0.00"
         if post_income:
             line("Post-tax income", post_income)
         line("Net pay (take-home)", net_pay, "total")
@@ -361,6 +379,7 @@ def summary(db: Session) -> dict:
     return {
         "tax_year": taxes.TAX_YEAR,
         "filing_status": budget.settings.filing_status,
+        "tax_notes": locations.notes(budget.settings.state, budget.place),
         "monthly": budget.monthly_summary(),
         "biweekly": budget.biweekly_summary(),
         "categories": budget.categories(),

@@ -3,6 +3,7 @@ from datetime import date
 from sqlalchemy import Column, Date, Float, ForeignKey, Integer, String
 
 from app.database import Base
+from app.locations import DEFAULT_PLACE, DEFAULT_STATE
 
 
 class Income(Base):
@@ -65,5 +66,9 @@ class Settings(Base):
 
     id = Column(Integer, primary_key=True)
     filing_status = Column(String, default="Single", nullable=False)
+    # Everyone on the tax return, for every state. Named for Ohio in the CSV format too.
     ohio_exemptions = Column(Integer, default=1, nullable=False)
     avg_window = Column(Integer, default=6, nullable=False)
+    state = Column(String, default=DEFAULT_STATE, nullable=False)  # two-letter code
+    place = Column(String, default=DEFAULT_PLACE, nullable=False)  # id in places.json/none/custom
+    local_rate = Column(Float, default=0.0, nullable=False)  # percent, used when place is custom

@@ -4,7 +4,17 @@ from fastapi.staticfiles import StaticFiles
 
 from app.config import APP_NAME, BASE_DIR
 from app.errors import InvalidInputError, NotFoundError
-from app.routers import bills, budget, charges, csv_files, incomes, pages, savings, settings
+from app.routers import (
+    bills,
+    budget,
+    charges,
+    csv_files,
+    incomes,
+    locations,
+    pages,
+    savings,
+    settings,
+)
 
 # Tables are created by Alembic, not here. Run `uv run alembic upgrade head` first.
 app = FastAPI(title=APP_NAME)
@@ -20,7 +30,7 @@ def handle_invalid_input(_request: Request, exc: InvalidInputError):
     return JSONResponse(status_code=400, content={"detail": str(exc)})
 
 
-for feature in (budget, incomes, bills, charges, savings, settings, csv_files, pages):
+for feature in (budget, incomes, bills, charges, savings, settings, locations, csv_files, pages):
     app.include_router(feature.router)
 
 app.mount("/static", StaticFiles(directory=BASE_DIR / "app" / "static"), name="static")

@@ -143,6 +143,10 @@ summary:focus-visible,
 }
 
 /* --- summary --- */
+#tax-notes {
+  margin: 8px 0 24px;
+}
+
 .stats {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));

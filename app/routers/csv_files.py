@@ -1,25 +1,23 @@
-from datetime import date
-
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from app import csv_files
 from app.database import get_db
-from app.schemas import CsvImport, ImportOut
+from app.schemas import CsvFileOut, CsvLoad, CsvSave, ImportOut
 
 router = APIRouter(prefix="/api/csv", tags=["csv"])
 
 
-@router.get("")
-def export_csv(db: Session = Depends(get_db)):
-    filename = f"finances_{date.today().isoformat()}.csv"
-    return Response(
-        csv_files.export_csv(db),
-        media_type="text/csv",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-    )
+@router.get("", response_model=list[CsvFileOut])
+def list_files():
+    return csv_files.list_files()
 
 
-@router.post("", response_model=ImportOut)
-def import_csv(payload: CsvImport, db: Session = Depends(get_db)):
-    return csv_files.import_csv(db, payload.csv)
+@router.post("", response_model=CsvFileOut, status_code=201)
+def save_file(payload: CsvSave, db: Session = Depends(get_db)):
+    return csv_files.save_file(db, payload.name, payload.overwrite)
+
+
+@router.post("/load", response_model=ImportOut)
+def load_file(payload: CsvLoad, db: Session = Depends(get_db)):
+    return csv_files.load_file(db, payload.name)

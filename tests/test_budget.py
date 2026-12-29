@@ -12,8 +12,8 @@ def test_salary_budget_uses_two_of_26_paychecks(client, add):
     summary = client.get("/api/summary").json()
     assert summary["monthly"]["gross"] == pytest.approx(6000)
     assert summary["biweekly"]["gross"] == pytest.approx(3000)
-    # Federal 8,330, FICA 5,967, Ohio 1,702.875, Centerville 1,755
-    annual_tax = 8330 + 5967 + 1702.875 + 1755
+    # Federal 8,049.50, FICA 5,967, Ohio 1,701.50, Centerville 1,755
+    annual_tax = 8049.5 + 5967 + 1701.5 + 1755
     assert summary["monthly"]["total_tax"] == pytest.approx(annual_tax / 13)
     assert summary["biweekly"]["total_tax"] == pytest.approx(annual_tax / 26)
 
@@ -48,7 +48,7 @@ def test_typed_in_tax_is_replaced_by_the_estimate_and_not_counted_twice(client, 
     add("incomes")
     before = client.get("/api/summary").json()["monthly"]["left_over"]
     bill = add("bills", name="Federal Tax", kind="deduction", value=1)
-    assert bill["monthly_amount"] == pytest.approx(8330 / 13)
+    assert bill["monthly_amount"] == pytest.approx(8049.5 / 13)
     assert client.get("/api/summary").json()["monthly"]["left_over"] == pytest.approx(before)
 
 
@@ -60,3 +60,36 @@ def test_categories_average_recent_months_with_entries(client, add):
     (gas,) = client.get("/api/summary").json()["categories"]
     assert gas["average"] == pytest.approx(150)
     assert (gas["months_used"], gas["months_total"]) == (2, 3)
+
+
+def test_choosing_a_state_and_city_changes_the_taxes(client, add):
+    add("incomes")
+
+    def choose(**location):
+        assert client.put("/api/settings", json=location).status_code == 200
+        summary = client.get("/api/summary").json()
+        return {line["label"]: line["amount"] * 13 for line in summary["monthly"]["lines"]}
+
+    chosen = choose(state="NY", place="new-york-city")
+    assert chosen["New York income tax"] < 0
+    assert chosen["New York City local tax"] < 0
+    # Changing only the state clears a city that belonged to the old one.
+    assert choose(state="TX")["Texas income tax"] == 0
+    assert client.get("/api/settings").json()["place"] == "none"
+    custom = choose(state="PA", place="custom", local_rate=1.5)
+    assert custom["Local income tax"] == pytest.approx(-78000 * 0.015)
+
+
+@pytest.mark.parametrize(
+    "bad", [{"state": "ZZ"}, {"state": "TX", "place": "yonkers"}, {"local_rate": 11}]
+)
+def test_bad_locations_are_refused(client, bad):
+    before = client.get("/api/settings").json()
+    assert client.put("/api/settings", json=bad).status_code == 400
+    assert client.get("/api/settings").json() == before
+
+
+def test_locations_are_listed(client):
+    assert len(client.get("/api/locations").json()) == 51
+    assert client.get("/api/locations/OH").json()[0]["rate"]
+    assert client.get("/api/locations/ZZ").status_code == 404

@@ -182,9 +182,15 @@ viewButtons.forEach((button) =>
   button.addEventListener("click", () => summary && renderView(button.dataset.view))
 );
 
-attempt(async () => {
+async function loadSummary() {
   summary = await api("/summary");
   document.getElementById("filing").textContent = summary.filing_status;
+  document
+    .getElementById("tax-notes")
+    .replaceChildren(...summary.tax_notes.map((text) => el("p", { text, className: "hint" })));
   renderHistory(summary.categories);
-  renderView("monthly");
-});
+  renderView(document.querySelector("#view-toggle .active").dataset.view);
+}
+
+attempt(loadSummary);
+attempt(() => setUpLocation(loadSummary));

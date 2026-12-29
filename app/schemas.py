@@ -48,10 +48,18 @@ class SettingsWrite(BaseModel):
     filing_status: str | None = None
     ohio_exemptions: int | None = None
     avg_window: int | None = None
+    state: str | None = None
+    place: str | None = None
+    local_rate: float | None = None
 
 
-class CsvImport(BaseModel):
-    csv: str
+class CsvSave(BaseModel):
+    name: str
+    overwrite: bool = False
+
+
+class CsvLoad(BaseModel):
+    name: str
 
 
 # --- Responses ---
@@ -87,6 +95,25 @@ class SettingsOut(BaseModel):
     filing_status: str
     ohio_exemptions: int
     avg_window: int
+    state: str
+    place: str
+    local_rate: float
+
+
+class StateOut(BaseModel):
+    code: str
+    name: str
+
+
+class PlaceOut(BaseModel):
+    id: str
+    name: str
+    rate: str
+
+
+class CsvFileOut(BaseModel):
+    name: str
+    modified: datetime.datetime
 
 
 class ImportOut(BaseModel):

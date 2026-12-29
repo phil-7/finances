@@ -1,5 +1,7 @@
 import pytest
 
+from app import csv_files
+
 CSV = """section,name,type,mode,value,basis,date,id,frequency,period,kind
 setting,filing_status,,,Head of household,,,,,,
 setting,avg_window,,,3,,,,,,
@@ -13,7 +15,9 @@ bill,Broken,post-tax,fixed,abc,,2026-01-01,b3,,monthly,bill
 
 
 def load(client, text):
-    return client.post("/api/csv", json={"csv": text})
+    csv_files.CSV_DIR.mkdir(exist_ok=True)
+    (csv_files.CSV_DIR / "test.csv").write_text(text, encoding="utf-8")
+    return client.post("/api/csv/load", json={"name": "test.csv"})
 
 
 def test_import_replaces_everything_and_reports_bad_lines(client, add):
@@ -27,13 +31,50 @@ def test_import_replaces_everything_and_reports_bad_lines(client, add):
     assert settings["avg_window"] == 3
 
 
-def test_export_can_be_imported_again(client):
+def test_saved_file_can_be_opened_again(client):
     load(client, CSV)
+    client.put("/api/settings", json={"state": "MI", "place": "detroit"})
     before = client.get("/api/summary").json()
-    exported = client.get("/api/csv")
-    assert "attachment" in exported.headers["content-disposition"]
-    assert load(client, exported.text).json() == {"imported": 5, "skipped_lines": []}
+    assert client.post("/api/csv", json={"name": "My budget"}).json()["name"] == "My budget.csv"
+    assert "My budget.csv" in [f["name"] for f in client.get("/api/csv").json()]
+
+    client.put("/api/settings", json={"state": "TX"})
+    result = client.post("/api/csv/load", json={"name": "My budget.csv"}).json()
+    assert result == {"imported": 5, "skipped_lines": []}
     assert client.get("/api/summary").json() == before
+
+
+def test_file_without_a_location_keeps_the_current_one(client):
+    client.put("/api/settings", json={"state": "MI", "place": "detroit"})
+    load(client, CSV)
+    assert client.get("/api/settings").json()["place"] == "detroit"
+
+
+def test_saving_over_a_file_has_to_be_asked_for(client, add):
+    assert client.post("/api/csv", json={"name": "a.csv"}).status_code == 201
+    add("incomes")
+    assert client.post("/api/csv", json={"name": "a"}).status_code == 400
+    assert "Job" not in (csv_files.CSV_DIR / "a.csv").read_text()
+    assert client.post("/api/csv", json={"name": "a", "overwrite": True}).status_code == 201
+    assert "Job" in (csv_files.CSV_DIR / "a.csv").read_text()
+    assert [path.name for path in csv_files.CSV_DIR.iterdir()] == ["a.csv"]
+
+
+@pytest.mark.parametrize(
+    "name", ["", ".csv", "../a", "a/b", "/etc/a", "..", "a\\b", "a\nb", "x" * 81]
+)
+def test_names_cannot_leave_the_folder(client, name):
+    assert client.post("/api/csv", json={"name": name}).status_code == 400
+
+
+def test_only_listed_files_can_be_opened(client):
+    csv_files.CSV_DIR.mkdir()
+    outside = csv_files.CSV_DIR.parent / "outside.csv"
+    outside.write_text(CSV)
+    (csv_files.CSV_DIR / "link.csv").symlink_to(outside)
+    assert client.get("/api/csv").json() == []
+    for name in ("link.csv", "../outside.csv", str(outside)):
+        assert client.post("/api/csv/load", json={"name": name}).status_code == 404
 
 
 @pytest.mark.parametrize("text", ["", "a,b\n1,2\n", CSV.splitlines()[0]])
