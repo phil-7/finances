@@ -274,8 +274,8 @@ class Budget:
         )
 
     def biweekly_summary(self) -> dict:
-        """One paycheck: payroll deductions and payroll savings only, no monthly bills."""
-        savings = [s for s in self.savings if _comes_from_paycheck(s)]
+        """One paycheck: only what payroll withholds or is set per paycheck, no monthly bills."""
+        savings = [s for s in self.savings if _comes_from_paycheck(s) or _per_paycheck(s)]
         entries = [
             e for t in (PRE_TAX, POST_TAX) for e in self._entries(self.bills, t, "deduction")
         ]
@@ -287,11 +287,22 @@ class Budget:
             pre_bills=[],
             post_bills=[],
             average_bills=0.0,
+            paycheck=True,
             items=[(e.name, self.biweekly_amount(e)) for e in entries + savings],
         )
 
     def _summary(
-        self, *, amount, income, owed, savings, pre_bills, post_bills, average_bills, items
+        self,
+        *,
+        amount,
+        income,
+        owed,
+        savings,
+        pre_bills,
+        post_bills,
+        average_bills,
+        items,
+        paycheck=False,
     ) -> dict:
         def total(entries) -> float:
             return sum(amount(e) for e in entries)
@@ -322,13 +333,24 @@ class Budget:
         line("Taxable pay", taxable, "total")
         for tax, owed_amount in owed.items():
             line(self.tax_labels[tax], 0 - owed_amount)  # 0 - 0 avoids showing "-$0.00"
-        if post_income:
-            line("Post-tax income", post_income)
-        line("Net pay (take-home)", net_pay, "total")
-        spend(post_deductions + post_bills)
-        if average_bills:
-            line("Moving bills (average)", -average_bills)
-        spend(post_savings)
+        if paycheck:
+            # Split at the amount that reaches the bank, so it can be checked against a pay stub.
+            withheld = post_deductions + [s for s in post_savings if _comes_from_paycheck(s)]
+            line("Pay after taxes", taxable - total_tax, "total")
+            spend(withheld)
+            net_pay = taxable - total_tax - total(withheld)
+            line("Paycheck deposit (take-home)", net_pay, "total")
+            if post_income:
+                line("Post-tax income", post_income)
+            spend([s for s in post_savings if not _comes_from_paycheck(s)])
+        else:
+            if post_income:
+                line("Post-tax income", post_income)
+            line("Net pay (take-home)", net_pay, "total")
+            spend(post_deductions + post_bills)
+            if average_bills:
+                line("Moving bills (average)", -average_bills)
+            spend(post_savings)
         line("Left over", left_over, "total")
 
         allocation = {

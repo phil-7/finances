@@ -93,3 +93,25 @@ def test_locations_are_listed(client):
     assert len(client.get("/api/locations").json()) == 51
     assert client.get("/api/locations/OH").json()[0]["rate"]
     assert client.get("/api/locations/ZZ").status_code == 404
+
+
+def test_paycheck_shows_only_what_happens_every_paycheck(client, add):
+    add("incomes")
+    add("incomes", name="Gift", tax_type="post-tax", frequency="monthly", amount=130)
+    add("bills", name="Rent")
+    add("charges")
+    add("bills", name="Life insurance", kind="deduction", value=20)
+    add("savings", name="Roth TSP", period="per_paycheck", value=200)
+    add("savings", name="Travel", period="per_paycheck", value=100)
+    add("savings", name="Emergency fund", period="monthly", value=500)
+    data = client.get("/api/summary").json()["biweekly"]
+    lines = {line["label"]: line["amount"] for line in data["lines"]}
+
+    assert {"Rent", "Emergency fund", "Moving bills (average)"}.isdisjoint(lines)
+    # Payroll takes the first two out before the deposit; Travel is moved afterwards.
+    deposit = lines["Paycheck deposit (take-home)"]
+    assert deposit == pytest.approx(3000 - data["total_tax"] - 20 - 200)
+    assert data["net_pay"] == deposit
+    assert data["left_over"] == pytest.approx(deposit + 60 - 100)
+    assert list(lines).index("Roth TSP") < list(lines).index("Paycheck deposit (take-home)")
+    assert list(lines).index("Travel") > list(lines).index("Paycheck deposit (take-home)")

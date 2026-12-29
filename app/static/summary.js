@@ -67,8 +67,8 @@ function renderView(view) {
   document.getElementById("history-section").hidden = !monthly;
   document.getElementById("view-note").textContent = monthly
     ? "Uses two paychecks a month. On a salary, the two extra checks a year are left out."
-    : "One of 26 paychecks. Includes payroll deductions, pre-tax savings and Roth TSP. " +
-      "Monthly bills and other savings are not in this view.";
+    : "One of 26 paychecks. Shows payroll deductions, then savings set to per paycheck. " +
+      "Monthly bills and monthly savings are not in this view.";
 }
 
 // Every month from the first entry to the last, so a month without entries shows as a gap.
