@@ -4,6 +4,7 @@ The figures are in tax_data/. An entry's `year` is the year its rate was publish
 """
 
 import json
+import math
 
 from app.config import BASE_DIR
 from app.errors import InvalidInputError, NotFoundError
@@ -41,6 +42,12 @@ def find_place(state: str, place_id: str, custom_rate: float = 0.0) -> dict:
     if place is None:
         raise InvalidInputError("Choose a city from the list for that state.")
     return place
+
+
+def check_local_rate(rate: float) -> float:
+    if not math.isfinite(rate) or not 0 <= rate <= MAX_LOCAL_RATE:
+        raise InvalidInputError(f"The local tax rate must be from 0% to {MAX_LOCAL_RATE}%.")
+    return rate
 
 
 def _describe(place: dict) -> str:

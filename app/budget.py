@@ -62,7 +62,7 @@ def _tax_of(entry: Bill | Saving) -> str | None:
     return automatic_tax(entry.name, entry.tax_type, entry.mode)
 
 
-def _per_paycheck(entry: Bill | Saving) -> bool:
+def is_per_paycheck(entry: Bill | Saving) -> bool:
     if isinstance(entry, Bill):
         return entry.kind == "deduction"
     return entry.period == "per_paycheck"
@@ -108,7 +108,7 @@ class Budget:
 
     def _annual_pre_tax(self, entries) -> float:
         return sum(
-            self.monthly_amount(e) * (13 if _per_paycheck(e) else 12)
+            self.monthly_amount(e) * (13 if is_per_paycheck(e) else 12)
             for e in entries
             if e.tax_type == PRE_TAX
         )
@@ -195,17 +195,17 @@ class Budget:
             return self.monthly_taxes()[tax]
         if entry.mode == "percent":
             return self._monthly_basis(entry) * entry.value / 100
-        return entry.value * 2 if _per_paycheck(entry) else entry.value
+        return entry.value * 2 if is_per_paycheck(entry) else entry.value
 
     def biweekly_amount(self, entry: Bill | Saving) -> float:
         if entry.mode == "percent":
             return self._annual_basis(entry) / 26 * entry.value / 100
-        return entry.value if _per_paycheck(entry) else entry.value * 12 / 26
+        return entry.value if is_per_paycheck(entry) else entry.value * 12 / 26
 
     def details(self, entry: Bill | Saving) -> str:
         if tax := _tax_of(entry):
             return f"Automatic {self.tax_labels[tax]} estimate"
-        when = "per paycheck" if _per_paycheck(entry) else "monthly"
+        when = "per paycheck" if is_per_paycheck(entry) else "monthly"
         if entry.mode == "fixed":
             return f"${entry.value:,.2f} {when}"
         if entry.basis == INCOME:
@@ -275,7 +275,7 @@ class Budget:
 
     def biweekly_summary(self) -> dict:
         """One paycheck: only what payroll withholds or is set per paycheck, no monthly bills."""
-        savings = [s for s in self.savings if _comes_from_paycheck(s) or _per_paycheck(s)]
+        savings = [s for s in self.savings if _comes_from_paycheck(s) or is_per_paycheck(s)]
         entries = [
             e for t in (PRE_TAX, POST_TAX) for e in self._entries(self.bills, t, "deduction")
         ]

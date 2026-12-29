@@ -8,6 +8,7 @@ from app.routers import (
     bills,
     budget,
     charges,
+    comparisons,
     csv_files,
     incomes,
     locations,
@@ -30,7 +31,18 @@ def handle_invalid_input(_request: Request, exc: InvalidInputError):
     return JSONResponse(status_code=400, content={"detail": str(exc)})
 
 
-for feature in (budget, incomes, bills, charges, savings, settings, locations, csv_files, pages):
+for feature in (
+    budget,
+    incomes,
+    bills,
+    charges,
+    savings,
+    settings,
+    locations,
+    comparisons,
+    csv_files,
+    pages,
+):
     app.include_router(feature.router)
 
 app.mount("/static", StaticFiles(directory=BASE_DIR / "app" / "static"), name="static")

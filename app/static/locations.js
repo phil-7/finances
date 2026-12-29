@@ -1,11 +1,5 @@
-// The state and city pickers on the Summary page. A choice is saved as soon as it is made.
+// The state and city pickers, used by the Summary and Compare pages.
 const SEARCH_FROM = 30; // Show the search box once a state has more places than this.
-const stateEl = document.getElementById("state");
-const placeEl = document.getElementById("place");
-const searchEl = document.getElementById("place-search");
-const rateEl = document.getElementById("local-rate");
-let places = [];
-let savedPlace = "none";
 
 function option(value, text) {
   const node = el("option", { text });
@@ -13,51 +7,85 @@ function option(value, text) {
   return node;
 }
 
-function renderPlaces() {
-  const words = searchEl.value.trim().toLowerCase();
-  // The saved city stays listed, so searching never changes the choice by itself.
-  const shown = places.filter((p) => p.name.toLowerCase().includes(words) || p.id === savedPlace);
-  placeEl.replaceChildren(
-    option("none", "No local income tax"),
-    ...shown.map((p) => option(p.id, `${p.name}: ${p.rate}`)),
-    option("custom", "Not listed: enter the rate")
+//   onChange    ({ state, place, local_rate }) => runs after each choice
+//   placeholder text shown until a state and city are chosen (optional; without it, a new state
+//               starts with no local income tax)
+// Returns show(choice), to display a saved choice, and read(), for the current one.
+function setUpLocation({ onChange, placeholder }) {
+  const stateEl = document.getElementById("state");
+  const placeEl = document.getElementById("place");
+  const searchEl = document.getElementById("place-search");
+  const rateEl = document.getElementById("local-rate");
+  const unchosen = placeholder ? "" : "none";
+  let places = [];
+  let chosen = unchosen;
+
+  function renderPlaces() {
+    const words = searchEl.value.trim().toLowerCase();
+    // The chosen city stays listed, so searching never changes the choice by itself.
+    const shown = places.filter((p) => p.name.toLowerCase().includes(words) || p.id === chosen);
+    placeEl.replaceChildren(
+      ...(placeholder ? [option("", placeholder)] : []),
+      ...(stateEl.value
+        ? [
+            option("none", placeholder ? "Not listed: no local income tax" : "No local income tax"),
+            ...shown.map((p) => option(p.id, `${p.name}: ${p.rate}`)),
+            option("custom", "Not listed: enter the rate"),
+          ]
+        : [])
+    );
+    placeEl.value = chosen;
+    document.getElementById("local-rate-field").hidden = chosen !== "custom";
+  }
+
+  async function loadPlaces() {
+    places = stateEl.value ? await api(`/locations/${stateEl.value}`) : [];
+    searchEl.value = "";
+    document.getElementById("place-search-field").hidden = places.length <= SEARCH_FROM;
+  }
+
+  const states = api("/locations").then((list) =>
+    stateEl.replaceChildren(
+      ...(placeholder ? [option("", "Choose a state")] : []),
+      ...list.map((s) => option(s.code, s.name))
+    )
   );
-  placeEl.value = savedPlace;
-  document.getElementById("local-rate-field").hidden = savedPlace !== "custom";
-}
 
-async function loadPlaces(state) {
-  places = await api(`/locations/${state}`);
-  searchEl.value = "";
-  document.getElementById("place-search-field").hidden = places.length <= SEARCH_FROM;
-}
+  function read() {
+    return {
+      state: stateEl.value,
+      place: chosen,
+      local_rate: chosen === "custom" ? readNumber(rateEl) : 0,
+    };
+  }
 
-async function setUpLocation(onChange) {
-  const [states, settings] = await Promise.all([api("/locations"), api("/settings")]);
-  stateEl.replaceChildren(...states.map((s) => option(s.code, s.name)));
-
-  function show(saved) {
-    stateEl.value = saved.state;
-    savedPlace = saved.place;
-    rateEl.value = saved.local_rate;
+  async function show(choice) {
+    await states;
+    const newState = stateEl.value !== choice.state || !places.length;
+    stateEl.value = choice.state;
+    if (newState) await loadPlaces();
+    chosen = choice.place;
+    rateEl.value = choice.local_rate;
     renderPlaces();
   }
 
-  async function save(changes) {
-    await attempt(async () => {
-      const saved = await api("/settings", { method: "PUT", body: changes });
-      if (changes.state) await loadPlaces(saved.state);
-      show(saved);
-      await onChange();
-    });
-  }
-
-  await loadPlaces(settings.state);
-  show(settings);
-  stateEl.addEventListener("change", () => save({ state: stateEl.value }));
-  placeEl.addEventListener("change", () => save({ place: placeEl.value }));
-  searchEl.addEventListener("input", renderPlaces);
-  rateEl.addEventListener("change", () =>
-    attempt(async () => save({ local_rate: readNumber(rateEl) }))
+  stateEl.addEventListener("change", () =>
+    attempt(async () => {
+      chosen = unchosen;
+      await loadPlaces();
+      renderPlaces();
+      await onChange(read());
+    })
   );
+  placeEl.addEventListener("change", () =>
+    attempt(async () => {
+      chosen = placeEl.value;
+      if (!rateEl.value) rateEl.value = 0;
+      renderPlaces();
+      await onChange(read());
+    })
+  );
+  searchEl.addEventListener("input", renderPlaces);
+  rateEl.addEventListener("change", () => attempt(async () => onChange(read())));
+  return { show, read };
 }

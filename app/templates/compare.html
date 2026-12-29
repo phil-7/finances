@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+
+{% block title %}Compare cities · {{ app_name }}{% endblock %}
+
+{% block content %}
+  <h1>Compare cities</h1>
+  <p class="subtitle">See your budget in another city with another salary. This never changes your real budget.</p>
+
+  <section id="results" hidden>
+    <div class="table-scroll"><table id="compare-table"></table></div>
+    <p class="hint">Monthly amounts use two paychecks, like the Summary page. "Salary to match today" is what you would need there to have as much left over as now.</p>
+    <h2 class="section-heading">Places you are comparing</h2>
+    <div class="recipe-list" id="compare-list"></div>
+  </section>
+
+  <h2 class="section-heading" id="form-title">Add a place</h2>
+  <form id="compare-form" class="active">
+    <div class="form-grid">
+      {% include "_location_fields.html" %}
+      <label id="city-field" hidden>
+        City name
+        <input type="text" id="city" maxlength="60" autocomplete="off" />
+      </label>
+      <label>
+        New salary (a year, before tax)
+        <input type="text" id="salary" inputmode="decimal" autocomplete="off" required />
+      </label>
+    </div>
+    <p class="hint" id="job-note"></p>
+
+    <h3 class="cost-heading">What would cost something else there?</h3>
+    <p class="hint">Fill in only what you know, such as rent. Blank stays as it is now, and 0 means you wouldn't have it. Percentages follow the new salary.</p>
+    <div id="current-costs"></div>
+
+    <h3 class="cost-heading">New monthly costs there</h3>
+    <p class="hint">Anything you don't pay now, such as parking or a transit pass.</p>
+    <div id="new-costs"></div>
+    <button type="button" class="small-btn" id="add-cost">Add a cost</button>
+
+    <div class="form-actions" id="compare-actions">
+      <button type="submit" class="submit-btn" id="compare-submit">Compare</button>
+      <button type="button" class="small-btn" id="compare-cancel" hidden>Cancel</button>
+    </div>
+  </form>
+{% endblock %}
+
+{% block scripts %}
+  <script src="/static/locations.js?v={{ static_version }}"></script>
+  <script src="/static/compare.js?v={{ static_version }}"></script>
+{% endblock %}

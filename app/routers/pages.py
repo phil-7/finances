@@ -17,6 +17,7 @@ NAV = [
     ("bills", "/bills", "Bills & deductions"),
     ("charges", "/charges", "Moving bills"),
     ("savings", "/savings", "Savings"),
+    ("compare", "/compare", "Compare cities"),
     ("settings", "/settings", "Settings"),
 ]
 
@@ -54,6 +55,11 @@ def charges_page(request: Request):
 @router.get("/savings")
 def savings_page(request: Request):
     return templates.TemplateResponse(request, "savings.html", {"active_page": "savings"})
+
+
+@router.get("/compare")
+def compare_page(request: Request):
+    return templates.TemplateResponse(request, "compare.html", {"active_page": "compare"})
 
 
 @router.get("/settings")

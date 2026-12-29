@@ -193,4 +193,13 @@ async function loadSummary() {
 }
 
 attempt(loadSummary);
-attempt(() => setUpLocation(loadSummary));
+
+// A choice here is saved as soon as it is made.
+const picker = setUpLocation({
+  onChange: (choice) =>
+    attempt(async () => {
+      picker.show(await api("/settings", { method: "PUT", body: choice }));
+      await loadSummary();
+    }),
+});
+attempt(async () => picker.show(await api("/settings")));

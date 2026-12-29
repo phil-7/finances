@@ -1,7 +1,7 @@
 from sqlalchemy.orm import Session
 
 from app.errors import InvalidInputError
-from app.locations import MAX_LOCAL_RATE, NO_PLACE, STATES, find_place
+from app.locations import NO_PLACE, STATES, check_local_rate, find_place
 from app.models import Settings
 from app.taxes import FILING_STATUSES
 
@@ -35,8 +35,8 @@ def update_settings(
         raise InvalidInputError(f"People on the return must be from 1 to {MAX_EXEMPTIONS}.")
     if avg_window is not None and not 1 <= avg_window <= MAX_AVERAGE_MONTHS:
         raise InvalidInputError(f"Average between 1 and {MAX_AVERAGE_MONTHS} months.")
-    if local_rate is not None and not 0 <= local_rate <= MAX_LOCAL_RATE:
-        raise InvalidInputError(f"The local tax rate must be from 0% to {MAX_LOCAL_RATE}%.")
+    if local_rate is not None:
+        check_local_rate(local_rate)
     if state is not None and state not in STATES:
         raise InvalidInputError("Choose a valid state.")
     if state is not None and state != settings.state and place is None:

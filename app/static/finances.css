@@ -365,3 +365,48 @@ details summary {
     font-size: 16px;
   }
 }
+
+/* --- compare --- */
+#compare-table th:first-child {
+  position: sticky;
+  left: 0;
+  min-width: 100px;
+  background: #fbf6e9; /* same as .card, so scrolled columns pass behind it */
+}
+
+#compare-table td,
+#compare-table thead th:not(:first-child) {
+  min-width: 84px;
+  padding-left: 12px;
+}
+
+#compare-table thead th {
+  white-space: normal;
+  vertical-align: bottom;
+}
+
+.cost-heading {
+  margin: 24px 0 0;
+  font-size: 15px;
+}
+
+.cost-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 130px;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--parchment-line);
+}
+
+.cost-row.new-cost {
+  grid-template-columns: minmax(0, 1fr) 110px auto;
+}
+
+#add-cost {
+  margin-top: 10px;
+}
+
+#compare-actions {
+  margin-top: 24px;
+}

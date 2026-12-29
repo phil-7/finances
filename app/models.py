@@ -1,6 +1,7 @@
 from datetime import date
 
 from sqlalchemy import Column, Date, Float, ForeignKey, Integer, String
+from sqlalchemy.orm import relationship
 
 from app.database import Base
 from app.locations import DEFAULT_PLACE, DEFAULT_STATE
@@ -72,3 +73,34 @@ class Settings(Base):
     state = Column(String, default=DEFAULT_STATE, nullable=False)  # two-letter code
     place = Column(String, default=DEFAULT_PLACE, nullable=False)  # id in places.json/none/custom
     local_rate = Column(Float, default=0.0, nullable=False)  # percent, used when place is custom
+
+
+class Comparison(Base):
+    """Another city and salary to compare the budget with."""
+
+    __tablename__ = "comparisons"
+
+    id = Column(Integer, primary_key=True)
+    state = Column(String, nullable=False)
+    place = Column(String, nullable=False)  # as in Settings
+    city = Column(String, nullable=True)  # typed in, for a place that isn't in places.json
+    local_rate = Column(Float, default=0.0, nullable=False)
+    salary = Column(Float, nullable=False)  # a year's pay
+
+    costs = relationship(
+        "ComparisonCost", cascade="all, delete-orphan", order_by="ComparisonCost.id"
+    )
+
+
+class ComparisonCost(Base):
+    """A cost that would be different there. Anything not listed stays as it is in the budget."""
+
+    __tablename__ = "comparison_costs"
+
+    id = Column(Integer, primary_key=True)
+    comparison_id = Column(
+        Integer, ForeignKey("comparisons.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    kind = Column(String, nullable=False)  # bill / saving / moving (a category) / new
+    name = Column(String, nullable=False)  # of the entry it replaces, or of the new monthly bill
+    amount = Column(Float, nullable=False)  # as often as the entry it replaces; 0 removes it

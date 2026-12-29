@@ -36,6 +36,12 @@ a change. The database and the saved CSVs stay in `data/` on the host.
 | Format and lint | `uv run ruff format . && uv run ruff check --fix .` |
 | Back up the database | `uv run python -m scripts.backup_db` |
 
+## Comparing cities
+
+**Compare cities** shows the budget with another state, city and salary. Costs that are known to be
+different there can be filled in, and new ones added. Comparisons are kept in the database but are
+not part of the saved CSVs.
+
 ## New tax year
 
 The federal figures are in `app/taxes.py`, along with `TAX_YEAR`. The state and city ones are in

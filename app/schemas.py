@@ -62,6 +62,21 @@ class CsvLoad(BaseModel):
     name: str
 
 
+class ComparisonCost(BaseModel):
+    kind: Literal["bill", "saving", "moving", "new"]
+    name: str
+    amount: float
+
+
+class ComparisonWrite(BaseModel):
+    state: str
+    place: str
+    salary: float
+    city: str | None = None
+    local_rate: float = 0.0
+    costs: list[ComparisonCost] = []
+
+
 # --- Responses ---
 
 
@@ -119,3 +134,44 @@ class CsvFileOut(BaseModel):
 class ImportOut(BaseModel):
     imported: int
     skipped_lines: list[int]
+
+
+class ComparisonResult(BaseModel):
+    """The salary is for a year and the paycheck for two weeks. The rest is monthly."""
+
+    title: str
+    salary: float
+    paycheck: float
+    gross: float
+    federal_tax: float
+    fica: float
+    state_tax: float
+    local_tax: float
+    deductions: float
+    bills: float
+    savings: float
+    left_over: float
+
+
+class ComparisonOut(ComparisonResult):
+    id: int
+    state: str
+    place: str
+    city: str | None
+    local_rate: float
+    costs: list[ComparisonCost]
+    unused: list[str]
+    notes: list[str]
+    salary_to_match: float | None
+
+
+class CurrentCost(ComparisonCost):
+    unit: str
+    details: str
+
+
+class ComparisonsOut(BaseModel):
+    job: str | None
+    current_costs: list[CurrentCost]
+    today: ComparisonResult
+    comparisons: list[ComparisonOut]
